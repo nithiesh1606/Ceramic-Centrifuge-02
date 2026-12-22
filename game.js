@@ -1,0 +1,691 @@
+"use strict";
+
+const canvas = document.getElementById("game-canvas");
+const ctx = canvas.getContext("2d");
+
+const VIEW_WIDTH = 1280;
+const VIEW_HEIGHT = 720;
+
+const GameState = Object.freeze({
+  TITLE: "title",
+  LEVEL_SELECTION: "levelSelection",
+  PLAYING: "playing",
+  PAUSED: "paused",
+  VICTORY: "victory",
+  DEFEAT: "defeat",
+});
+
+const LEVELS = Object.freeze([
+  { name: "Clay Intake", duration: 75, targetOres: 3, centrifugeSpeed: 0.35 },
+  { name: "Firing Chamber", duration: 60, targetOres: 4, centrifugeSpeed: 0.48 },
+  { name: "Glaze Mastery", duration: 50, targetOres: 5, centrifugeSpeed: 0.62 },
+]);
+
+const game = {
+  state: GameState.TITLE,
+  previousState: GameState.TITLE,
+  currentLevel: 0,
+  score: 0,
+  collectedOres: 0,
+  targetOres: 0,
+  remainingTime: 0,
+  playerPosition: { x: 640, y: 575 },
+  centrifuge: {
+    state: "idle",
+    speed: 0,
+  },
+  oreNodes: [],
+  restartStatus: "none",
+  time: 0,
+  running: false,
+  centrifugeSpeed: 0,
+  lastTimestamp: 0,
+  kilnGlow: 0.72,
+  keys: new Set(),
+};
+
+function clamp(value, minimum, maximum) {
+  return Math.max(minimum, Math.min(maximum, value));
+}
+
+function lerp(start, end, amount) {
+  return start + (end - start) * amount;
+}
+
+function setGameState(nextState) {
+  if (nextState === game.state) {
+    return;
+  }
+
+  game.previousState = game.state;
+  game.state = nextState;
+  game.running = nextState === GameState.PLAYING;
+
+  if (nextState === GameState.PAUSED) {
+    game.centrifuge.state = "paused";
+  } else if (nextState === GameState.PLAYING) {
+    game.centrifuge.state = "running";
+  } else if (nextState === GameState.VICTORY) {
+    game.centrifuge.state = "complete";
+  } else if (nextState === GameState.DEFEAT) {
+    game.centrifuge.state = "stopped";
+  }
+}
+
+function createOreNodes(levelIndex) {
+  const layouts = [
+    [
+      { x: 300, y: 575 },
+      { x: 980, y: 575 },
+      { x: 640, y: 390 },
+    ],
+    [
+      { x: 260, y: 575 },
+      { x: 430, y: 575 },
+      { x: 850, y: 575 },
+      { x: 1020, y: 575 },
+    ],
+    [
+      { x: 250, y: 575 },
+      { x: 390, y: 575 },
+      { x: 640, y: 390 },
+      { x: 890, y: 575 },
+      { x: 1030, y: 575 },
+    ],
+  ];
+
+  return layouts[levelIndex].map((position, index) => ({
+    ...position,
+    collected: false,
+    id: index,
+  }));
+}
+
+function startLevel(levelIndex) {
+  const level = LEVELS[levelIndex];
+  if (!level) {
+    return;
+  }
+
+  game.currentLevel = levelIndex;
+  game.score = 0;
+  game.collectedOres = 0;
+  game.targetOres = level.targetOres;
+  game.remainingTime = level.duration;
+  game.playerPosition = { x: 640, y: 575 };
+  game.oreNodes = createOreNodes(levelIndex);
+  game.centrifugeSpeed = level.centrifugeSpeed;
+  game.centrifuge = { state: "running", speed: level.centrifugeSpeed };
+  game.restartStatus = "none";
+  setGameState(GameState.PLAYING);
+}
+
+function restartLevel() {
+  game.restartStatus = "requested";
+  startLevel(game.currentLevel);
+  game.restartStatus = "completed";
+}
+
+function returnToLevelSelection() {
+  game.restartStatus = "none";
+  game.centrifuge = { state: "idle", speed: 0 };
+  setGameState(GameState.LEVEL_SELECTION);
+}
+
+function completeVictory() {
+  game.score += Math.max(0, Math.round(game.remainingTime * 10));
+  setGameState(GameState.VICTORY);
+}
+
+function completeDefeat() {
+  game.remainingTime = 0;
+  setGameState(GameState.DEFEAT);
+}
+
+function collectNearbyOres() {
+  for (const ore of game.oreNodes) {
+    if (ore.collected) {
+      continue;
+    }
+
+    const dx = ore.x - game.playerPosition.x;
+    const dy = ore.y - game.playerPosition.y;
+    if (dx * dx + dy * dy <= 42 * 42) {
+      ore.collected = true;
+      game.collectedOres += 1;
+      game.score += 100;
+
+      if (game.collectedOres >= game.targetOres) {
+        completeVictory();
+      }
+    }
+  }
+}
+
+function resizeCanvas() {
+  const pixelRatio = clamp(window.devicePixelRatio || 1, 1, 2);
+  canvas.width = Math.round(VIEW_WIDTH * pixelRatio);
+  canvas.height = Math.round(VIEW_HEIGHT * pixelRatio);
+  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+}
+
+function update(deltaSeconds) {
+  game.time += deltaSeconds;
+  game.kilnGlow = 0.72 + Math.sin(game.time * 1.8) * 0.05;
+
+  if (game.state !== GameState.PLAYING) {
+    return;
+  }
+
+  game.remainingTime = Math.max(0, game.remainingTime - deltaSeconds);
+  if (game.remainingTime === 0) {
+    completeDefeat();
+    return;
+  }
+
+  let horizontal = 0;
+  let vertical = 0;
+  if (game.keys.has("ArrowLeft") || game.keys.has("KeyA")) horizontal -= 1;
+  if (game.keys.has("ArrowRight") || game.keys.has("KeyD")) horizontal += 1;
+  if (game.keys.has("ArrowUp") || game.keys.has("KeyW")) vertical -= 1;
+  if (game.keys.has("ArrowDown") || game.keys.has("KeyS")) vertical += 1;
+
+  if (horizontal !== 0 || vertical !== 0) {
+    const length = Math.hypot(horizontal, vertical) || 1;
+    const speed = 150;
+    game.playerPosition.x = clamp(game.playerPosition.x + (horizontal / length) * speed * deltaSeconds, 240, 1040);
+    game.playerPosition.y = clamp(game.playerPosition.y + (vertical / length) * speed * deltaSeconds, 520, 590);
+  }
+
+  collectNearbyOres();
+}
+
+function roundedRect(context, x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  context.beginPath();
+  context.moveTo(x + r, y);
+  context.lineTo(x + width - r, y);
+  context.quadraticCurveTo(x + width, y, x + width, y + r);
+  context.lineTo(x + width, y + height - r);
+  context.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  context.lineTo(x + r, y + height);
+  context.quadraticCurveTo(x, y + height, x, y + height - r);
+  context.lineTo(x, y + r);
+  context.quadraticCurveTo(x, y, x + r, y);
+  context.closePath();
+}
+
+function drawBackground() {
+  const wall = ctx.createLinearGradient(0, 0, 0, VIEW_HEIGHT);
+  wall.addColorStop(0, "#5a4032");
+  wall.addColorStop(0.58, "#402e27");
+  wall.addColorStop(1, "#261916");
+  ctx.fillStyle = wall;
+  ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+
+  ctx.fillStyle = "rgba(28, 16, 12, 0.42)";
+  ctx.lineWidth = 3;
+  for (let y = 78; y < 602; y += 52) {
+    ctx.fillRect(0, y, VIEW_WIDTH, 4);
+    const offset = (Math.floor(y / 52) % 2) * 80;
+    for (let x = offset - 160; x < VIEW_WIDTH; x += 160) {
+      ctx.fillRect(x, y - 48, 4, 48);
+    }
+  }
+
+  ctx.fillStyle = "#1b1310";
+  ctx.fillRect(0, 0, VIEW_WIDTH, 66);
+  ctx.fillStyle = "#34241d";
+  ctx.fillRect(0, 66, VIEW_WIDTH, 12);
+  ctx.fillStyle = "#201712";
+  ctx.fillRect(0, 620, VIEW_WIDTH, 100);
+
+  const floor = ctx.createLinearGradient(0, 620, 0, 720);
+  floor.addColorStop(0, "#60473a");
+  floor.addColorStop(0.12, "#3b2b23");
+  floor.addColorStop(1, "#1d1613");
+  ctx.fillStyle = floor;
+  ctx.fillRect(0, 620, VIEW_WIDTH, 100);
+
+  ctx.fillStyle = "rgba(15, 10, 8, 0.48)";
+  for (let y = 636; y < 720; y += 28) {
+    ctx.fillRect(0, y, VIEW_WIDTH, 3);
+  }
+  for (let x = 40; x < VIEW_WIDTH; x += 128) {
+    ctx.fillRect(x, 620, 3, 100);
+  }
+
+  ctx.fillStyle = "#17100e";
+  ctx.fillRect(24, 78, 30, 542);
+  ctx.fillRect(1226, 78, 30, 542);
+  ctx.fillStyle = "#786052";
+  ctx.fillRect(30, 84, 8, 530);
+  ctx.fillRect(1242, 84, 8, 530);
+
+  ctx.fillStyle = "#5d493d";
+  ctx.fillRect(54, 584, 174, 22);
+  ctx.fillRect(1052, 584, 174, 22);
+  ctx.fillStyle = "#2b201b";
+  ctx.fillRect(54, 606, 174, 14);
+  ctx.fillRect(1052, 606, 174, 14);
+
+  ctx.fillStyle = "#17100e";
+  ctx.fillRect(62, 620, 16, 46);
+  ctx.fillRect(204, 620, 16, 46);
+  ctx.fillRect(1060, 620, 16, 46);
+  ctx.fillRect(1202, 620, 16, 46);
+}
+
+function drawKiln() {
+  ctx.save();
+  ctx.translate(640, 390);
+
+  ctx.fillStyle = "rgba(255, 112, 38, 0.14)";
+  ctx.beginPath();
+  ctx.ellipse(0, 92, 330, 250, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(-410, 230);
+  ctx.lineTo(-410, -28);
+  ctx.quadraticCurveTo(-410, -210, -230, -210);
+  ctx.lineTo(230, -210);
+  ctx.quadraticCurveTo(410, -210, 410, -28);
+  ctx.lineTo(410, 230);
+  ctx.closePath();
+  const outer = ctx.createLinearGradient(0, -210, 0, 230);
+  outer.addColorStop(0, "#8f725d");
+  outer.addColorStop(0.45, "#65493b");
+  outer.addColorStop(1, "#3e2c25");
+  ctx.fillStyle = outer;
+  ctx.fill();
+
+  ctx.lineWidth = 18;
+  ctx.strokeStyle = "#251915";
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(-350, 206);
+  ctx.lineTo(-350, -18);
+  ctx.quadraticCurveTo(-350, -160, -210, -160);
+  ctx.lineTo(210, -160);
+  ctx.quadraticCurveTo(350, -160, 350, -18);
+  ctx.lineTo(350, 206);
+  ctx.closePath();
+  ctx.fillStyle = `rgba(238, 91, 35, ${game.kilnGlow * 0.22})`;
+  ctx.fill();
+
+  const glow = ctx.createRadialGradient(0, 50, 20, 0, 50, 290);
+  glow.addColorStop(0, `rgba(255, 180, 70, ${game.kilnGlow})`);
+  glow.addColorStop(0.42, "rgba(201, 74, 30, 0.82)");
+  glow.addColorStop(1, "rgba(76, 32, 23, 0.15)");
+  ctx.fillStyle = glow;
+  ctx.fill();
+
+  ctx.strokeStyle = "rgba(38, 22, 17, 0.8)";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(-350, 125);
+  ctx.lineTo(350, 125);
+  ctx.moveTo(-350, 32);
+  ctx.lineTo(350, 32);
+  ctx.moveTo(-350, -64);
+  ctx.lineTo(350, -64);
+  ctx.stroke();
+
+  ctx.restore();
+
+  ctx.fillStyle = "#1d1512";
+  ctx.fillRect(182, 582, 916, 34);
+  ctx.fillStyle = "#7a6252";
+  ctx.fillRect(182, 582, 916, 8);
+}
+
+function drawCentrifuge() {
+  ctx.save();
+  ctx.translate(640, 506);
+
+  ctx.fillStyle = "#201915";
+  ctx.fillRect(-232, 48, 464, 60);
+  ctx.fillStyle = "#9d8875";
+  ctx.fillRect(-232, 48, 464, 12);
+  ctx.fillStyle = "#4a3a32";
+  ctx.fillRect(-198, 60, 396, 48);
+
+  ctx.fillStyle = "#b5a697";
+  ctx.beginPath();
+  ctx.arc(0, -18, 122, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#45372f";
+  ctx.lineWidth = 10;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, -18, 92, 0, Math.PI * 2);
+  ctx.fillStyle = "#4b3a31";
+  ctx.fill();
+  ctx.strokeStyle = "#d7cbbb";
+  ctx.lineWidth = 7;
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(0, -18);
+  ctx.rotate(game.time * game.centrifugeSpeed);
+  ctx.strokeStyle = "#bcaea1";
+  ctx.lineWidth = 16;
+  ctx.lineCap = "round";
+  for (let index = 0; index < 4; index += 1) {
+    ctx.rotate(Math.PI / 2);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(66, 0);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.fillStyle = "#d9d0c2";
+  ctx.beginPath();
+  ctx.arc(0, -18, 34, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#b46c3f";
+  ctx.beginPath();
+  ctx.arc(0, -18, 20, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawPottery() {
+  const pieces = [
+    { x: 285, y: 575, width: 74, height: 45, color: "#b86f45" },
+    { x: 376, y: 591, width: 58, height: 34, color: "#d19a68" },
+    { x: 865, y: 584, width: 66, height: 40, color: "#8f5038" },
+    { x: 948, y: 570, width: 82, height: 51, color: "#bd8053" },
+  ];
+
+  for (const piece of pieces) {
+    ctx.fillStyle = "#33241e";
+    ctx.beginPath();
+    ctx.ellipse(piece.x, piece.y + piece.height / 2, piece.width / 2 + 5, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = piece.color;
+    ctx.beginPath();
+    ctx.moveTo(piece.x - piece.width / 2, piece.y - piece.height / 2);
+    ctx.quadraticCurveTo(piece.x - piece.width * 0.42, piece.y + piece.height / 2, piece.x, piece.y + piece.height / 2);
+    ctx.quadraticCurveTo(piece.x + piece.width * 0.42, piece.y + piece.height / 2, piece.x + piece.width / 2, piece.y - piece.height / 2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(255, 220, 170, 0.35)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(piece.x - piece.width * 0.38, piece.y - piece.height * 0.28);
+    ctx.quadraticCurveTo(piece.x, piece.y - piece.height * 0.1, piece.x + piece.width * 0.38, piece.y - piece.height * 0.28);
+    ctx.stroke();
+  }
+}
+
+function drawOresAndPlayer() {
+  if (game.state === GameState.TITLE || game.state === GameState.LEVEL_SELECTION) {
+    return;
+  }
+
+  for (const ore of game.oreNodes) {
+    if (ore.collected) {
+      continue;
+    }
+
+    ctx.save();
+    ctx.translate(ore.x, ore.y - 30);
+    ctx.fillStyle = "#201712";
+    ctx.beginPath();
+    ctx.ellipse(0, 18, 18, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#d7a04b";
+    ctx.beginPath();
+    ctx.moveTo(-16, 10);
+    ctx.lineTo(-11, -10);
+    ctx.lineTo(0, -18);
+    ctx.lineTo(13, -8);
+    ctx.lineTo(16, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#f4da8a";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (game.state === GameState.PLAYING || game.state === GameState.PAUSED) {
+    ctx.save();
+    ctx.translate(game.playerPosition.x, game.playerPosition.y);
+    ctx.fillStyle = "#2b1c17";
+    ctx.beginPath();
+    ctx.ellipse(0, 18, 22, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#d1c1a7";
+    ctx.beginPath();
+    ctx.arc(0, -12, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#7c9b85";
+    ctx.fillRect(-10, 0, 20, 24);
+    ctx.fillStyle = "#5d4538";
+    ctx.fillRect(-12, 24, 8, 10);
+    ctx.fillRect(4, 24, 8, 10);
+    ctx.restore();
+  }
+}
+
+function drawPanel(title, subtitle, lines) {
+  ctx.fillStyle = "rgba(12, 8, 7, 0.82)";
+  ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+
+  ctx.fillStyle = "#241914";
+  roundedRect(ctx, 390, 175, 500, 370, 16);
+  ctx.fill();
+  ctx.strokeStyle = "#9b765c";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#f1dfc1";
+  ctx.font = "700 48px Georgia, serif";
+  ctx.fillText(title, 640, 250);
+
+  ctx.fillStyle = "#c9a47e";
+  ctx.font = "600 18px Arial, sans-serif";
+  ctx.fillText(subtitle, 640, 290);
+
+  ctx.fillStyle = "#ead8bc";
+  ctx.font = "20px Arial, sans-serif";
+  lines.forEach((line, index) => {
+    ctx.fillText(line, 640, 350 + index * 38);
+  });
+  ctx.textAlign = "left";
+}
+
+function drawStateScreen() {
+  if (game.state === GameState.TITLE) {
+    drawPanel(
+      "G0711",
+      "CERAMIC CENTRIFUGE",
+      ["Press ENTER to select a level"],
+    );
+  } else if (game.state === GameState.LEVEL_SELECTION) {
+    drawPanel(
+      "KILN CHAMBERS",
+      "SELECT A LEVEL",
+      [
+        "1  -  Clay Intake",
+        "2  -  Firing Chamber",
+        "3  -  Glaze Mastery",
+        "Press 1, 2, or 3",
+      ],
+    );
+  } else if (game.state === GameState.PAUSED) {
+    drawPanel("PAUSED", "KILN OPERATIONS SUSPENDED", [
+      "P / ESC - Resume",
+      "R - Restart level",
+      "L - Level selection",
+    ]);
+  } else if (game.state === GameState.VICTORY) {
+    drawPanel("VICTORY", "ALL ORES COLLECTED", [
+      `Level: ${LEVELS[game.currentLevel].name}`,
+      `Score: ${game.score}`,
+      "R - Restart  |  L - Level selection",
+    ]);
+  } else if (game.state === GameState.DEFEAT) {
+    drawPanel("DEFEAT", "TIME EXPIRED", [
+      `Collected: ${game.collectedOres} / ${game.targetOres}`,
+      "R - Restart  |  L - Level selection",
+    ]);
+  }
+}
+
+function drawHud() {
+  if (game.state === GameState.TITLE || game.state === GameState.LEVEL_SELECTION) {
+    return;
+  }
+
+  ctx.fillStyle = "rgba(20, 14, 12, 0.72)";
+  roundedRect(ctx, 34, 26, 250, 44, 7);
+  ctx.fill();
+  ctx.fillStyle = "#e8d8bf";
+  ctx.font = "700 20px Georgia, serif";
+  ctx.fillText("G0711  |  CERAMIC CENTRIFUGE", 52, 54);
+
+  ctx.fillStyle = "rgba(20, 14, 12, 0.72)";
+  roundedRect(ctx, 1002, 26, 244, 44, 7);
+  ctx.fill();
+  ctx.fillStyle = "#d9b58a";
+  ctx.font = "600 16px Arial, sans-serif";
+  ctx.textAlign = "right";
+  ctx.fillText(
+    `LEVEL ${game.currentLevel + 1}  •  ${game.collectedOres}/${game.targetOres} ORE`,
+    1221,
+    54,
+  );
+  ctx.textAlign = "left";
+
+  ctx.fillStyle = "rgba(20, 14, 12, 0.72)";
+  roundedRect(ctx, 34, 82, 226, 72, 7);
+  ctx.fill();
+  ctx.fillStyle = "#ead8bc";
+  ctx.font = "700 16px Arial, sans-serif";
+  ctx.fillText(`SCORE  ${game.score}`, 52, 112);
+  ctx.fillText(`TIME   ${Math.ceil(game.remainingTime)}s`, 52, 138);
+}
+
+function render() {
+  ctx.clearRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+  drawBackground();
+  drawKiln();
+  drawPottery();
+  drawCentrifuge();
+  drawOresAndPlayer();
+  drawHud();
+  drawStateScreen();
+}
+
+function animationLoop(timestamp) {
+  if (!game.lastTimestamp) {
+    game.lastTimestamp = timestamp;
+  }
+
+  const deltaSeconds = clamp((timestamp - game.lastTimestamp) / 1000, 0, 0.05);
+  game.lastTimestamp = timestamp;
+
+  if (game.running) {
+    update(deltaSeconds);
+  }
+
+  render();
+  window.requestAnimationFrame(animationLoop);
+}
+
+window.addEventListener("resize", resizeCanvas);
+window.addEventListener("keydown", (event) => {
+  if (
+    ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(event.code)
+  ) {
+    event.preventDefault();
+  }
+
+  game.keys.add(event.code);
+
+  if (game.state === GameState.TITLE) {
+    if (event.code === "Enter") {
+      setGameState(GameState.LEVEL_SELECTION);
+    }
+    return;
+  }
+
+  if (game.state === GameState.LEVEL_SELECTION) {
+    const levelByKey = {
+      Digit1: 0,
+      Digit2: 1,
+      Digit3: 2,
+      Numpad1: 0,
+      Numpad2: 1,
+      Numpad3: 2,
+    };
+
+    if (levelByKey[event.code] !== undefined) {
+      startLevel(levelByKey[event.code]);
+    }
+    return;
+  }
+
+  if (game.state === GameState.PLAYING) {
+    if (event.code === "Escape" || event.code === "KeyP") {
+      setGameState(GameState.PAUSED);
+    }
+    return;
+  }
+
+  if (game.state === GameState.PAUSED) {
+    if (event.code === "Escape" || event.code === "KeyP") {
+      setGameState(GameState.PLAYING);
+    } else if (event.code === "KeyR") {
+      restartLevel();
+    } else if (event.code === "KeyL") {
+      returnToLevelSelection();
+    }
+    return;
+  }
+
+  if (game.state === GameState.VICTORY || game.state === GameState.DEFEAT) {
+    if (event.code === "KeyR") {
+      restartLevel();
+    } else if (event.code === "KeyL" || event.code === "Escape") {
+      returnToLevelSelection();
+    }
+  }
+});
+
+window.addEventListener("keyup", (event) => {
+  game.keys.delete(event.code);
+});
+
+canvas.addEventListener("pointerdown", (event) => {
+  if (game.state !== GameState.LEVEL_SELECTION) {
+    return;
+  }
+
+  const rect = canvas.getBoundingClientRect();
+  const x = ((event.clientX - rect.left) / rect.width) * VIEW_WIDTH;
+  const y = ((event.clientY - rect.top) / rect.height) * VIEW_HEIGHT;
+
+  if (x >= 390 && x <= 890 && y >= 320 && y <= 490) {
+    const row = Math.floor((y - 320) / 38);
+    if (row >= 0 && row < 3) {
+      startLevel(row);
+    }
+  }
+});
+
+resizeCanvas();
+window.requestAnimationFrame(animationLoop);
