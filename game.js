@@ -352,19 +352,23 @@ function roundedRect(context, x, y, width, height, radius) {
 
 function drawBackground() {
   const wall = ctx.createLinearGradient(0, 0, 0, VIEW_HEIGHT);
-  wall.addColorStop(0, "#5a4032");
-  wall.addColorStop(0.58, "#402e27");
-  wall.addColorStop(1, "#261916");
+  wall.addColorStop(0, "#6a4a38");
+  wall.addColorStop(0.58, "#463128");
+  wall.addColorStop(1, "#291a16");
   ctx.fillStyle = wall;
   ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
 
-  ctx.fillStyle = "rgba(28, 16, 12, 0.42)";
-  ctx.lineWidth = 3;
-  for (let y = 78; y < 602; y += 52) {
-    ctx.fillRect(0, y, VIEW_WIDTH, 4);
-    const offset = (Math.floor(y / 52) % 2) * 80;
-    for (let x = offset - 160; x < VIEW_WIDTH; x += 160) {
-      ctx.fillRect(x, y - 48, 4, 48);
+  ctx.fillStyle = "rgba(34, 20, 15, 0.35)";
+  for (let row = 0; row < 10; row += 1) {
+    const y = 78 + row * 52;
+    const offset = row % 2 === 0 ? 0 : -80;
+    ctx.fillRect(0, y, VIEW_WIDTH, 5);
+    for (let x = offset; x < VIEW_WIDTH; x += 160) {
+      ctx.fillStyle = "rgba(34, 20, 15, 0.48)";
+      ctx.fillRect(x + 155, y - 48, 5, 48);
+      ctx.fillStyle = "rgba(154, 104, 78, 0.12)";
+      ctx.fillRect(x + 8, y - 40, 136, 3);
+      ctx.fillStyle = "rgba(34, 20, 15, 0.35)";
     }
   }
 
@@ -372,6 +376,18 @@ function drawBackground() {
   ctx.fillRect(0, 0, VIEW_WIDTH, 66);
   ctx.fillStyle = "#34241d";
   ctx.fillRect(0, 66, VIEW_WIDTH, 12);
+  ctx.fillStyle = "#17100e";
+  ctx.fillRect(0, 78, VIEW_WIDTH, 16);
+
+  const topBeam = ctx.createLinearGradient(0, 0, 0, 94);
+  topBeam.addColorStop(0, "#8a7968");
+  topBeam.addColorStop(0.18, "#4b4038");
+  topBeam.addColorStop(1, "#1b1613");
+  ctx.fillStyle = topBeam;
+  ctx.fillRect(84, 70, 1112, 20);
+  ctx.fillStyle = "rgba(210, 190, 160, 0.28)";
+  ctx.fillRect(84, 70, 1112, 3);
+
   ctx.fillStyle = "#201712";
   ctx.fillRect(0, 620, VIEW_WIDTH, 100);
 
@@ -409,6 +425,87 @@ function drawBackground() {
   ctx.fillRect(204, 620, 16, 46);
   ctx.fillRect(1060, 620, 16, 46);
   ctx.fillRect(1202, 620, 16, 46);
+
+  ctx.strokeStyle = "#2a2420";
+  ctx.lineWidth = 18;
+  ctx.beginPath();
+  ctx.moveTo(54, 92);
+  ctx.lineTo(54, 180);
+  ctx.quadraticCurveTo(54, 204, 78, 204);
+  ctx.lineTo(215, 204);
+  ctx.stroke();
+  ctx.strokeStyle = "#81715f";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(54, 88);
+  ctx.lineTo(54, 178);
+  ctx.quadraticCurveTo(54, 198, 78, 198);
+  ctx.lineTo(215, 198);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#2a2420";
+  ctx.lineWidth = 16;
+  ctx.beginPath();
+  ctx.moveTo(1226, 92);
+  ctx.lineTo(1226, 164);
+  ctx.quadraticCurveTo(1226, 188, 1202, 188);
+  ctx.lineTo(1080, 188);
+  ctx.stroke();
+  ctx.strokeStyle = "#81715f";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(1226, 88);
+  ctx.lineTo(1226, 162);
+  ctx.quadraticCurveTo(1226, 182, 1202, 182);
+  ctx.lineTo(1080, 182);
+  ctx.stroke();
+
+  for (const lampX of [220, 1060]) {
+    ctx.fillStyle = "#17100e";
+    ctx.fillRect(lampX - 3, 70, 6, 34);
+    ctx.fillStyle = "#9b8976";
+    ctx.beginPath();
+    ctx.arc(lampX, 106, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#2b2521";
+    ctx.beginPath();
+    ctx.arc(lampX, 106, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    const lampGlow = ctx.createRadialGradient(lampX, 112, 4, lampX, 112, 96);
+    lampGlow.addColorStop(0, "rgba(255, 156, 70, 0.20)");
+    lampGlow.addColorStop(1, "rgba(255, 115, 40, 0)");
+    ctx.fillStyle = lampGlow;
+    ctx.beginPath();
+    ctx.arc(lampX, 112, 96, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = "#34271f";
+  ctx.fillRect(92, 520, 90, 42);
+  ctx.fillStyle = "#736052";
+  ctx.fillRect(92, 520, 90, 8);
+  ctx.fillStyle = "#1e1713";
+  ctx.fillRect(102, 528, 70, 34);
+  ctx.fillStyle = "#2f2924";
+  ctx.beginPath();
+  ctx.arc(137, 545, 12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#7e6d5e";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(137, 533);
+  ctx.lineTo(137, 557);
+  ctx.moveTo(125, 545);
+  ctx.lineTo(149, 545);
+  ctx.stroke();
+
+  ctx.fillStyle = "#34271f";
+  ctx.fillRect(1098, 520, 90, 42);
+  ctx.fillStyle = "#736052";
+  ctx.fillRect(1098, 520, 90, 8);
+  ctx.fillStyle = "#1e1713";
+  ctx.fillRect(1108, 528, 70, 34);
 }
 
 function drawKiln() {
