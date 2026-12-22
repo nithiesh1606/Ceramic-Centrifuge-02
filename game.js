@@ -29,10 +29,17 @@ const game = {
   collectedOres: 0,
   targetOres: 0,
   remainingTime: 0,
-  playerPosition: { x: 640, y: 575 },
+  playerPosition: { x: 300, y: 575 },
+  player: {
+    direction: 1,
+    animationState: "idle",
+    animationTime: 0,
+    carriedOre: false,
+  },
   centrifuge: {
     state: "idle",
     speed: 0,
+    activated: false,
   },
   oreNodes: [],
   restartStatus: "none",
@@ -77,7 +84,7 @@ function createOreNodes(levelIndex) {
     [
       { x: 300, y: 575 },
       { x: 980, y: 575 },
-      { x: 640, y: 390 },
+      { x: 760, y: 520 },
     ],
     [
       { x: 260, y: 575 },
@@ -88,7 +95,7 @@ function createOreNodes(levelIndex) {
     [
       { x: 250, y: 575 },
       { x: 390, y: 575 },
-      { x: 640, y: 390 },
+      { x: 760, y: 520 },
       { x: 890, y: 575 },
       { x: 1030, y: 575 },
     ],
@@ -112,10 +119,18 @@ function startLevel(levelIndex) {
   game.collectedOres = 0;
   game.targetOres = level.targetOres;
   game.remainingTime = level.duration;
-  game.playerPosition = { x: 640, y: 575 };
+  game.playerPosition = { x: 300, y: 575 };
+  game.player.direction = 1;
+  game.player.animationState = "idle";
+  game.player.animationTime = 0;
+  game.player.carriedOre = false;
   game.oreNodes = createOreNodes(levelIndex);
   game.centrifugeSpeed = level.centrifugeSpeed;
-  game.centrifuge = { state: "running", speed: level.centrifugeSpeed };
+  game.centrifuge = {
+    state: "running",
+    speed: level.centrifugeSpeed,
+    activated: false,
+  };
   game.restartStatus = "none";
   setGameState(GameState.PLAYING);
 }
@@ -128,7 +143,7 @@ function restartLevel() {
 
 function returnToLevelSelection() {
   game.restartStatus = "none";
-  game.centrifuge = { state: "idle", speed: 0 };
+  game.centrifuge = { state: "idle", speed: 0, activated: false };
   setGameState(GameState.LEVEL_SELECTION);
 }
 
@@ -143,6 +158,10 @@ function completeDefeat() {
 }
 
 function collectNearbyOres() {
+  return false;
+}
+
+function getNearestOre(maxDistance = 58) {
   for (const ore of game.oreNodes) {
     if (ore.collected) {
       continue;
@@ -150,14 +169,76 @@ function collectNearbyOres() {
 
     const dx = ore.x - game.playerPosition.x;
     const dy = ore.y - game.playerPosition.y;
-    if (dx * dx + dy * dy <= 42 * 42) {
-      ore.collected = true;
-      game.collectedOres += 1;
-      game.score += 100;
+    const distance = Math.hypot(dx, dy);
+    if (distance <= maxDistance) {
+      return ore;
+    }
+  }
+  return null;
+}
 
-      if (game.collectedOres >= game.targetOres) {
-        completeVictory();
-      }
+function collectNearestOre() {
+  const ore = getNearestOre();
+  if (!ore) {
+    return;
+  }
+
+  ore.collected = true;
+  game.collectedOres += 1;
+  game.score += 100;
+  game.player.carriedOre = true;
+  game.player.animationState = "collect";
+  game.player.animationTime = 0.35;
+}
+
+function isCircleTouchingRect(x, y, radius, rect) {
+  const closestX = clamp(x, rect.x, rect.x + rect.width);
+  const closestY = clamp(y, rect.y, rect.y + rect.height);
+  const dx = x - closestX;
+  const dy = y - closestY;
+  return dx * dx + dy * dy < radius * radius;
+}
+
+function playerHitsEnvironment(x, y) {
+  const obstacles = [
+    { x: 408, y: 554, width: 464, height: 66 },
+    { x: 54, y: 584, width: 174, height: 36 },
+    { x: 1052, y: 584, width: 174, height: 36 },
+  ];
+  return obstacles.some((rect) => isCircleTouchingRect(x, y, 20, rect));
+}
+
+function getInteractionTarget() {
+  const panel = { x: 844, y: 548 };
+  const dx = panel.x - game.playerPosition.x;
+  const dy = panel.y - game.playerPosition.y;
+  if (Math.hypot(dx, dy) <= 90) {
+    return "centrifuge";
+  }
+  if (getNearestOre()) {
+    return "ore";
+  }
+  return null;
+}
+
+function interact() {
+  if (game.state !== GameState.PLAYING) {
+    return;
+  }
+
+  const target = getInteractionTarget();
+  if (target === "ore") {
+    collectNearestOre();
+  } else if (target === "centrifuge") {
+    if (game.collectedOres >= game.targetOres) {
+      game.centrifuge.activated = true;
+      game.centrifuge.state = "complete";
+      completeVictory();
+    } else {
+      game.centrifuge.activated = true;
+      game.centrifuge.state = "waiting";
+      game.player.animationState = "interact";
+      game.player.animationTime = 0.45;
     }
   }
 }
@@ -194,11 +275,33 @@ function update(deltaSeconds) {
   if (horizontal !== 0 || vertical !== 0) {
     const length = Math.hypot(horizontal, vertical) || 1;
     const speed = 150;
-    game.playerPosition.x = clamp(game.playerPosition.x + (horizontal / length) * speed * deltaSeconds, 240, 1040);
-    game.playerPosition.y = clamp(game.playerPosition.y + (vertical / length) * speed * deltaSeconds, 520, 590);
+    if (horizontal !== 0) {
+      game.player.direction = horizontal;
+    }
+
+    const nextX = clamp(game.playerPosition.x + (horizontal / length) * speed * deltaSeconds, 54, 1226);
+    const nextY = clamp(game.playerPosition.y + (vertical / length) * speed * deltaSeconds, 520, 590);
+
+    if (!playerHitsEnvironment(nextX, game.playerPosition.y)) {
+      game.playerPosition.x = nextX;
+    }
+    if (!playerHitsEnvironment(game.playerPosition.x, nextY)) {
+      game.playerPosition.y = nextY;
+    }
+
+    game.player.animationState = "walk";
+    game.player.animationTime += deltaSeconds;
+  } else {
+    if (game.player.animationState === "walk") {
+      game.player.animationState = "idle";
+    }
   }
 
-  collectNearbyOres();
+  if (game.player.animationTime > 0) {
+    game.player.animationTime -= deltaSeconds;
+  } else if (game.player.animationState === "collect" || game.player.animationState === "interact") {
+    game.player.animationState = "idle";
+  }
 }
 
 function roundedRect(context, x, y, width, height, radius) {
@@ -394,6 +497,23 @@ function drawCentrifuge() {
   ctx.fill();
 
   ctx.restore();
+
+  ctx.save();
+  ctx.translate(844, 548);
+  ctx.fillStyle = "#211714";
+  ctx.fillRect(-28, -18, 56, 58);
+  ctx.fillStyle = "#9b8977";
+  ctx.fillRect(-24, -14, 48, 50);
+  ctx.fillStyle = game.centrifuge.activated ? "#67ad76" : "#cf7a45";
+  ctx.beginPath();
+  ctx.arc(0, 4, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#d7cbbb";
+  ctx.font = "700 9px Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("CONTROL", 0, 30);
+  ctx.textAlign = "left";
+  ctx.restore();
 }
 
 function drawPottery() {
@@ -462,10 +582,113 @@ function drawOresAndPlayer() {
   if (game.state === GameState.PLAYING || game.state === GameState.PAUSED) {
     ctx.save();
     ctx.translate(game.playerPosition.x, game.playerPosition.y);
+
+    const walking = game.player.animationState === "walk";
+    const collecting = game.player.animationState === "collect";
+    const interacting = game.player.animationState === "interact";
+    const legSwing = walking ? Math.sin(game.player.animationTime * 12) * 5 : 0;
+    const armReach = collecting || interacting ? -10 : 0;
+
     ctx.fillStyle = "#2b1c17";
     ctx.beginPath();
     ctx.ellipse(0, 18, 22, 7, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    ctx.save();
+    ctx.scale(game.player.direction, 1);
+
+    ctx.fillStyle = "#5a3d31";
+    ctx.fillRect(-10, 21 + legSwing, 8, 13);
+    ctx.fillRect(3, 21 - legSwing, 8, 13);
+    ctx.fillStyle = "#211714";
+    ctx.fillRect(-13, 31 + legSwing, 12, 5);
+    ctx.fillRect(2, 31 - legSwing, 12, 5);
+
+    ctx.fillStyle = "#a86f43";
+    ctx.fillRect(-11, -2, 22, 28);
+    ctx.fillStyle = "#d8c5a1";
+    ctx.fillRect(-14, -2, 28, 7);
+    ctx.fillStyle = "#704936";
+    ctx.fillRect(-9, 9, 18, 17);
+    ctx.fillStyle = "#d8c5a1";
+    ctx.fillRect(-7, 12, 14, 3);
+    ctx.fillRect(-7, 21, 14, 3);
+    ctx.fillStyle = "#b7794a";
+    ctx.beginPath();
+    ctx.moveTo(-6, 26);
+    ctx.lineTo(-2, 34);
+    ctx.lineTo(3, 34);
+    ctx.lineTo(6, 26);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#d1c1a7";
+    ctx.beginPath();
+    ctx.arc(0, -15, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#4a3428";
+    ctx.beginPath();
+    ctx.arc(0, -18, 13, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#d39a52";
+    ctx.beginPath();
+    ctx.arc(0, -25, 15, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#f0c98a";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-17, -25);
+    ctx.lineTo(17, -25);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#d1c1a7";
+    ctx.lineWidth = 7;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-14, 3);
+    ctx.lineTo(-21, 16 + armReach);
+    ctx.moveTo(14, 3);
+    ctx.lineTo(21, 16 - armReach);
+    ctx.stroke();
+
+    ctx.restore();
+
+    if (game.player.carriedOre) {
+      ctx.fillStyle = "#d7a04b";
+      ctx.beginPath();
+      ctx.moveTo(-5 + game.player.direction * 23, -2);
+      ctx.lineTo(2 + game.player.direction * 23, -12);
+      ctx.lineTo(10 + game.player.direction * 23, -2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#f4da8a";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+
+    const target = getInteractionTarget();
+    if (game.state === GameState.PLAYING && target) {
+      const label = target === "ore"
+        ? "E  COLLECT ORE"
+        : game.collectedOres >= game.targetOres
+          ? "E  ACTIVATE CENTRIFUGE"
+          : `E  NEED ${game.targetOres - game.collectedOres} MORE ORE`;
+      ctx.fillStyle = "rgba(20, 14, 12, 0.88)";
+      roundedRect(ctx, 520, 672, 240, 34, 6);
+      ctx.fill();
+      ctx.fillStyle = "#f1dfc1";
+      ctx.font = "700 16px Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(label, 640, 695);
+      ctx.textAlign = "left";
+    }
+    return;
+  }
+
+  /*
     ctx.fillStyle = "#d1c1a7";
     ctx.beginPath();
     ctx.arc(0, -12, 12, 0, Math.PI * 2);
@@ -476,6 +699,7 @@ function drawOresAndPlayer() {
     ctx.fillRect(-12, 24, 8, 10);
     ctx.fillRect(4, 24, 8, 10);
     ctx.restore();
+  */
   }
 }
 
@@ -609,7 +833,7 @@ function animationLoop(timestamp) {
 window.addEventListener("resize", resizeCanvas);
 window.addEventListener("keydown", (event) => {
   if (
-    ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(event.code)
+    ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "KeyE"].includes(event.code)
   ) {
     event.preventDefault();
   }
@@ -642,6 +866,8 @@ window.addEventListener("keydown", (event) => {
   if (game.state === GameState.PLAYING) {
     if (event.code === "Escape" || event.code === "KeyP") {
       setGameState(GameState.PAUSED);
+    } else if (event.code === "KeyE" || event.code === "Space") {
+      interact();
     }
     return;
   }
