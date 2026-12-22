@@ -35,6 +35,9 @@ const game = {
     animationState: "idle",
     animationTime: 0,
     carriedOre: false,
+    jumpOffset: 0,
+    jumpVelocity: 0,
+    grounded: true,
   },
   centrifuge: {
     state: "idle",
@@ -49,6 +52,12 @@ const game = {
   lastTimestamp: 0,
   kilnGlow: 0.72,
   keys: new Set(),
+  pointer: {
+    x: 0,
+    y: 0,
+    inside: false,
+    hoverTarget: null,
+  },
 };
 
 function clamp(value, minimum, maximum) {
@@ -124,6 +133,9 @@ function startLevel(levelIndex) {
   game.player.animationState = "idle";
   game.player.animationTime = 0;
   game.player.carriedOre = false;
+  game.player.jumpOffset = 0;
+  game.player.jumpVelocity = 0;
+  game.player.grounded = true;
   game.oreNodes = createOreNodes(levelIndex);
   game.centrifugeSpeed = level.centrifugeSpeed;
   game.centrifuge = {
@@ -243,6 +255,17 @@ function interact() {
   }
 }
 
+function jump() {
+  if (
+    game.state === GameState.PLAYING &&
+    game.player.grounded
+  ) {
+    game.player.jumpVelocity = 420;
+    game.player.grounded = false;
+    game.player.animationState = "jump";
+  }
+}
+
 function resizeCanvas() {
   const pixelRatio = clamp(window.devicePixelRatio || 1, 1, 2);
   canvas.width = Math.round(VIEW_WIDTH * pixelRatio);
@@ -266,34 +289,42 @@ function update(deltaSeconds) {
   }
 
   let horizontal = 0;
-  let vertical = 0;
   if (game.keys.has("ArrowLeft") || game.keys.has("KeyA")) horizontal -= 1;
   if (game.keys.has("ArrowRight") || game.keys.has("KeyD")) horizontal += 1;
-  if (game.keys.has("ArrowUp") || game.keys.has("KeyW")) vertical -= 1;
-  if (game.keys.has("ArrowDown") || game.keys.has("KeyS")) vertical += 1;
 
-  if (horizontal !== 0 || vertical !== 0) {
-    const length = Math.hypot(horizontal, vertical) || 1;
+  if (horizontal !== 0) {
+    const length = Math.abs(horizontal);
     const speed = 150;
-    if (horizontal !== 0) {
-      game.player.direction = horizontal;
-    }
+    game.player.direction = horizontal;
 
     const nextX = clamp(game.playerPosition.x + (horizontal / length) * speed * deltaSeconds, 54, 1226);
-    const nextY = clamp(game.playerPosition.y + (vertical / length) * speed * deltaSeconds, 520, 590);
 
     if (!playerHitsEnvironment(nextX, game.playerPosition.y)) {
       game.playerPosition.x = nextX;
     }
-    if (!playerHitsEnvironment(game.playerPosition.x, nextY)) {
-      game.playerPosition.y = nextY;
-    }
 
-    game.player.animationState = "walk";
+    if (game.player.grounded) {
+      game.player.animationState = "walk";
+    } else {
+      game.player.animationState = "jump";
+    }
     game.player.animationTime += deltaSeconds;
   } else {
     if (game.player.animationState === "walk") {
       game.player.animationState = "idle";
+    }
+  }
+
+  if (!game.player.grounded) {
+    game.player.jumpOffset += game.player.jumpVelocity * deltaSeconds;
+    game.player.jumpVelocity -= 900 * deltaSeconds;
+    if (game.player.jumpOffset <= 0) {
+      game.player.jumpOffset = 0;
+      game.player.jumpVelocity = 0;
+      game.player.grounded = true;
+      if (game.player.animationState === "jump") {
+        game.player.animationState = "idle";
+      }
     }
   }
 
@@ -498,6 +529,21 @@ function drawCentrifuge() {
 
   ctx.restore();
 
+  if (
+    game.pointer.hoverTarget === "drum" &&
+    game.state === GameState.PLAYING
+  ) {
+    ctx.save();
+    ctx.translate(640, 488);
+    ctx.strokeStyle = "rgba(255, 210, 124, 0.92)";
+    ctx.lineWidth = 5;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 132, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.save();
   ctx.translate(844, 548);
   ctx.fillStyle = "#211714";
@@ -508,6 +554,15 @@ function drawCentrifuge() {
   ctx.beginPath();
   ctx.arc(0, 4, 10, 0, Math.PI * 2);
   ctx.fill();
+  if (
+    game.pointer.hoverTarget === "centrifuge" &&
+    game.state === GameState.PLAYING
+  ) {
+    ctx.strokeStyle = "#f4da8a";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(-31, -21, 62, 64);
+  }
   ctx.fillStyle = "#d7cbbb";
   ctx.font = "700 9px Arial, sans-serif";
   ctx.textAlign = "center";
@@ -576,12 +631,27 @@ function drawOresAndPlayer() {
     ctx.strokeStyle = "#f4da8a";
     ctx.lineWidth = 2;
     ctx.stroke();
+
+    if (
+      game.pointer.hoverTarget === "ore" &&
+      Math.hypot(
+        game.pointer.x - ore.x,
+        game.pointer.y - (ore.y - 30),
+      ) <= 34
+    ) {
+      ctx.strokeStyle = "rgba(255, 224, 150, 0.95)";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(0, -4, 27, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
   if (game.state === GameState.PLAYING || game.state === GameState.PAUSED) {
     ctx.save();
-    ctx.translate(game.playerPosition.x, game.playerPosition.y);
+    ctx.translate(game.playerPosition.x, game.playerPosition.y - game.player.jumpOffset);
 
     const walking = game.player.animationState === "walk";
     const collecting = game.player.animationState === "collect";
@@ -672,12 +742,12 @@ function drawOresAndPlayer() {
     const target = getInteractionTarget();
     if (game.state === GameState.PLAYING && target) {
       const label = target === "ore"
-        ? "E  COLLECT ORE"
+        ? "E / SPACE  COLLECT ORE"
         : game.collectedOres >= game.targetOres
-          ? "E  ACTIVATE CENTRIFUGE"
-          : `E  NEED ${game.targetOres - game.collectedOres} MORE ORE`;
+          ? "E / SPACE  ACTIVATE CENTRIFUGE"
+          : `E / SPACE  NEED ${game.targetOres - game.collectedOres} MORE ORE`;
       ctx.fillStyle = "rgba(20, 14, 12, 0.88)";
-      roundedRect(ctx, 520, 672, 240, 34, 6);
+      roundedRect(ctx, 460, 672, 360, 34, 6);
       ctx.fill();
       ctx.fillStyle = "#f1dfc1";
       ctx.font = "700 16px Arial, sans-serif";
@@ -847,6 +917,10 @@ window.addEventListener("keydown", (event) => {
     return;
   }
 
+  if ((event.code === "ArrowUp" || event.code === "KeyW") && !event.repeat) {
+    jump();
+  }
+
   if (game.state === GameState.LEVEL_SELECTION) {
     const levelByKey = {
       Digit1: 0,
@@ -896,19 +970,125 @@ window.addEventListener("keyup", (event) => {
   game.keys.delete(event.code);
 });
 
+function getCanvasPointerPosition(event) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * VIEW_WIDTH,
+    y: ((event.clientY - rect.top) / rect.height) * VIEW_HEIGHT,
+  };
+}
+
+function getPointerTarget(x, y) {
+  if (game.state !== GameState.PLAYING) {
+    return null;
+  }
+
+  for (const ore of game.oreNodes) {
+    if (!ore.collected && Math.hypot(x - ore.x, y - (ore.y - 30)) <= 34) {
+      return { type: "ore", ore };
+    }
+  }
+
+  if (Math.hypot(x - 640, y - 488) <= 122) {
+    return { type: "drum" };
+  }
+
+  if (x >= 816 && x <= 872 && y >= 530 && y <= 606) {
+    return { type: "centrifuge" };
+  }
+
+  return null;
+}
+
+canvas.addEventListener("pointermove", (event) => {
+  const position = getCanvasPointerPosition(event);
+  game.pointer.x = position.x;
+  game.pointer.y = position.y;
+  game.pointer.inside = true;
+
+  const target = getPointerTarget(position.x, position.y);
+  game.pointer.hoverTarget = target ? target.type : null;
+  canvas.style.cursor = target ? "pointer" : "default";
+});
+
+canvas.addEventListener("pointerleave", () => {
+  game.pointer.inside = false;
+  game.pointer.hoverTarget = null;
+  canvas.style.cursor = "default";
+});
+
 canvas.addEventListener("pointerdown", (event) => {
-  if (game.state !== GameState.LEVEL_SELECTION) {
+  const position = getCanvasPointerPosition(event);
+  game.pointer.x = position.x;
+  game.pointer.y = position.y;
+
+  if (game.state === GameState.TITLE) {
+    setGameState(GameState.LEVEL_SELECTION);
     return;
   }
 
-  const rect = canvas.getBoundingClientRect();
-  const x = ((event.clientX - rect.left) / rect.width) * VIEW_WIDTH;
-  const y = ((event.clientY - rect.top) / rect.height) * VIEW_HEIGHT;
+  if (game.state === GameState.LEVEL_SELECTION) {
+    if (position.x >= 390 && position.x <= 890 && position.y >= 320 && position.y <= 490) {
+      const row = Math.floor((position.y - 320) / 38);
+      if (row >= 0 && row < 3) {
+        startLevel(row);
+      }
+    }
+    return;
+  }
 
-  if (x >= 390 && x <= 890 && y >= 320 && y <= 490) {
-    const row = Math.floor((y - 320) / 38);
-    if (row >= 0 && row < 3) {
-      startLevel(row);
+  if (game.state === GameState.PLAYING) {
+    const target = getPointerTarget(position.x, position.y);
+    if (target?.type === "ore") {
+      const dx = target.ore.x - game.playerPosition.x;
+      const dy = target.ore.y - game.playerPosition.y;
+      if (Math.hypot(dx, dy) <= 110) {
+        target.ore.collected = true;
+        game.collectedOres += 1;
+        game.score += 100;
+        game.player.carriedOre = true;
+        game.player.animationState = "collect";
+        game.player.animationTime = 0.35;
+        if (game.collectedOres >= game.targetOres) {
+          completeVictory();
+        }
+      } else {
+        game.player.animationState = "interact";
+        game.player.animationTime = 0.25;
+      }
+      return;
+    }
+
+    if (target?.type === "drum" || target?.type === "centrifuge") {
+      if (game.collectedOres >= game.targetOres) {
+        game.centrifuge.activated = true;
+        game.centrifuge.state = "complete";
+        completeVictory();
+      } else {
+        game.centrifuge.activated = true;
+        game.centrifuge.state = "waiting";
+        game.player.animationState = "interact";
+        game.player.animationTime = 0.45;
+      }
+    }
+    return;
+  }
+
+  if (game.state === GameState.PAUSED) {
+    if (position.x >= 390 && position.x <= 890 && position.y >= 390 && position.y <= 430) {
+      setGameState(GameState.PLAYING);
+    } else if (position.x >= 390 && position.x <= 890 && position.y >= 428 && position.y <= 468) {
+      restartLevel();
+    } else if (position.x >= 390 && position.x <= 890 && position.y >= 466 && position.y <= 506) {
+      returnToLevelSelection();
+    }
+  }
+
+  if (game.state === GameState.VICTORY || game.state === GameState.DEFEAT) {
+    if (position.x >= 390 && position.x <= 890 && position.y >= 390 && position.y <= 430) {
+      restartLevel();
+    } else if (position.x >= 390 && position.x <= 890 && position.y >= 428 && position.y <= 468) {
+      returnToLevelSelection();
     }
   }
 });
