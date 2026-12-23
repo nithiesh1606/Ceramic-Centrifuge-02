@@ -45,6 +45,20 @@ const game = {
     activated: false,
   },
   centrifugeNodes: [],
+  drum: {
+    centerX: 640,
+    centerY: 488,
+    radius: 122,
+    angle: 0,
+    direction: 0,
+    angularSpeed: 0,
+    maxSpeed: 3.4,
+    acceleration: 4.8,
+    deceleration: 3.2,
+    dragging: false,
+    lastPointerAngle: 0,
+    influenceRadius: 280,
+  },
   oreNodes: [],
   restartStatus: "none",
   time: 0,
@@ -144,6 +158,10 @@ function startLevel(levelIndex) {
     speed: level.centrifugeSpeed,
     activated: false,
   };
+  game.drum.angle = 0;
+  game.drum.direction = 1;
+  game.drum.angularSpeed = level.centrifugeSpeed;
+  game.drum.dragging = false;
   game.restartStatus = "none";
   setGameState(GameState.PLAYING);
 }
@@ -333,6 +351,72 @@ function update(deltaSeconds) {
     game.player.animationTime -= deltaSeconds;
   } else if (game.player.animationState === "collect" || game.player.animationState === "interact") {
     game.player.animationState = "idle";
+  }
+
+  updateDrum(deltaSeconds);
+}
+
+function normalizeAngleDelta(delta) {
+  let d = delta;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+function updateDrum(deltaSeconds) {
+  const drum = game.drum;
+  let inputDirection = 0;
+  if (game.keys.has("KeyQ")) inputDirection -= 1;
+  if (game.keys.has("KeyF")) inputDirection += 1;
+
+  if (!drum.dragging) {
+    if (inputDirection !== 0) {
+      drum.angularSpeed = clamp(
+        drum.angularSpeed + inputDirection * drum.acceleration * deltaSeconds,
+        -drum.maxSpeed,
+        drum.maxSpeed,
+      );
+    } else if (Math.abs(drum.angularSpeed) > 0) {
+      const decelStep = drum.deceleration * deltaSeconds;
+      if (Math.abs(drum.angularSpeed) <= decelStep) {
+        drum.angularSpeed = 0;
+      } else {
+        drum.angularSpeed -= Math.sign(drum.angularSpeed) * decelStep;
+      }
+    }
+    drum.angle += drum.angularSpeed * deltaSeconds;
+  }
+
+  drum.direction = Math.abs(drum.angularSpeed) > 0.02 ? Math.sign(drum.angularSpeed) : 0;
+  game.centrifugeSpeed = drum.angularSpeed;
+  game.centrifuge.speed = drum.angularSpeed;
+
+  // Affect nearby uncollected ore tokens with tangential drift from drum rotation
+  if (Math.abs(drum.angularSpeed) > 0.05) {
+    for (const ore of game.oreNodes) {
+      if (ore.collected) {
+        continue;
+      }
+
+      const dx = ore.x - drum.centerX;
+      const dy = (ore.y - 30) - drum.centerY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 0.01 && dist <= drum.influenceRadius) {
+        const strength = (1 - dist / drum.influenceRadius);
+        const tangentX = -dy / dist;
+        const tangentY = dx / dist;
+        const push = drum.angularSpeed * strength * 48 * deltaSeconds;
+        ore.x = clamp(ore.x + tangentX * push, 80, 1200);
+        ore.y = clamp(ore.y + tangentY * push * 0.25, 490, 595);
+        ore.affectedByDrum = true;
+      } else {
+        ore.affectedByDrum = false;
+      }
+    }
+  } else {
+    for (const ore of game.oreNodes) {
+      ore.affectedByDrum = false;
+    }
   }
 }
 
@@ -673,7 +757,7 @@ function drawCentrifuge() {
 
   ctx.save();
   ctx.translate(0, -18);
-  ctx.rotate(game.time * game.centrifugeSpeed);
+  ctx.rotate(game.drum.angle);
   ctx.strokeStyle = "#bcaea1";
   ctx.lineWidth = 16;
   ctx.lineCap = "round";
@@ -685,6 +769,21 @@ function drawCentrifuge() {
     ctx.stroke();
   }
   ctx.restore();
+
+  if (game.drum.direction !== 0) {
+    const dir = game.drum.direction;
+    const speedRatio = clamp(Math.abs(game.drum.angularSpeed) / game.drum.maxSpeed, 0, 1);
+    ctx.save();
+    ctx.translate(0, -18);
+    ctx.strokeStyle = `rgba(255, 198, 108, ${0.28 + speedRatio * 0.55})`;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    const arcStart = game.drum.angle;
+    const arcEnd = arcStart + dir * (0.5 + speedRatio * 1.4);
+    ctx.arc(0, 0, 136, Math.min(arcStart, arcEnd), Math.max(arcStart, arcEnd));
+    ctx.stroke();
+    ctx.restore();
+  }
 
   ctx.fillStyle = "#d9d0c2";
   ctx.beginPath();
@@ -883,6 +982,14 @@ function drawOresAndPlayer() {
     ctx.strokeStyle = "#f4da8a";
     ctx.lineWidth = 2;
     ctx.stroke();
+
+    if (ore.affectedByDrum) {
+      ctx.strokeStyle = "rgba(255, 178, 86, 0.72)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, -4, 24, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     if (
       game.pointer.hoverTarget === "ore" &&
@@ -1117,12 +1224,16 @@ function drawHud() {
   ctx.textAlign = "left";
 
   ctx.fillStyle = "rgba(20, 14, 12, 0.72)";
-  roundedRect(ctx, 34, 82, 226, 72, 7);
+  roundedRect(ctx, 34, 82, 226, 98, 7);
   ctx.fill();
   ctx.fillStyle = "#ead8bc";
   ctx.font = "700 16px Arial, sans-serif";
   ctx.fillText(`SCORE  ${game.score}`, 52, 112);
   ctx.fillText(`TIME   ${Math.ceil(game.remainingTime)}s`, 52, 138);
+  const drumDirLabel = game.drum.direction > 0 ? "CW" : game.drum.direction < 0 ? "CCW" : "IDLE";
+  ctx.fillStyle = "#d9b58a";
+  ctx.font = "600 14px Arial, sans-serif";
+  ctx.fillText(`DRUM   ${drumDirLabel}  ${Math.abs(game.drum.angularSpeed).toFixed(2)} rad/s`, 52, 164);
 }
 
 function render() {
@@ -1156,7 +1267,7 @@ function animationLoop(timestamp) {
 window.addEventListener("resize", resizeCanvas);
 window.addEventListener("keydown", (event) => {
   if (
-    ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "KeyE"].includes(event.code)
+    ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "KeyE", "KeyQ", "KeyF"].includes(event.code)
   ) {
     event.preventDefault();
   }
@@ -1259,14 +1370,50 @@ canvas.addEventListener("pointermove", (event) => {
   game.pointer.y = position.y;
   game.pointer.inside = true;
 
+  if (game.drum.dragging && game.state === GameState.PLAYING) {
+    const angle = Math.atan2(position.y - game.drum.centerY, position.x - game.drum.centerX);
+    const delta = normalizeAngleDelta(angle - game.drum.lastPointerAngle);
+    game.drum.angle += delta;
+    game.drum.angularSpeed = clamp(delta * 42, -game.drum.maxSpeed, game.drum.maxSpeed);
+    game.drum.direction = Math.abs(game.drum.angularSpeed) > 0.02 ? Math.sign(game.drum.angularSpeed) : 0;
+    game.drum.lastPointerAngle = angle;
+    canvas.style.cursor = "grabbing";
+    return;
+  }
+
   const target = getPointerTarget(position.x, position.y);
   game.pointer.hoverTarget = target ? target.type : null;
   canvas.style.cursor = target ? "pointer" : "default";
 });
 
+canvas.addEventListener("pointerup", () => {
+  game.drum.dragging = false;
+});
+
+canvas.addEventListener("pointercancel", () => {
+  game.drum.dragging = false;
+});
+
+canvas.addEventListener("wheel", (event) => {
+  if (game.state !== GameState.PLAYING) {
+    return;
+  }
+  const position = getCanvasPointerPosition(event);
+  if (Math.hypot(position.x - game.drum.centerX, position.y - game.drum.centerY) <= game.drum.radius + 20) {
+    event.preventDefault();
+    const impulse = Math.sign(event.deltaY) * 0.65;
+    game.drum.angularSpeed = clamp(
+      game.drum.angularSpeed + impulse,
+      -game.drum.maxSpeed,
+      game.drum.maxSpeed,
+    );
+  }
+}, { passive: false });
+
 canvas.addEventListener("pointerleave", () => {
   game.pointer.inside = false;
   game.pointer.hoverTarget = null;
+  game.drum.dragging = false;
   canvas.style.cursor = "default";
 });
 
@@ -1312,7 +1459,17 @@ canvas.addEventListener("pointerdown", (event) => {
       return;
     }
 
-    if (target?.type === "drum" || target?.type === "centrifuge") {
+    if (target?.type === "drum") {
+      game.drum.dragging = true;
+      game.drum.lastPointerAngle = Math.atan2(
+        position.y - game.drum.centerY,
+        position.x - game.drum.centerX,
+      );
+      canvas.style.cursor = "grabbing";
+      return;
+    }
+
+    if (target?.type === "centrifuge") {
       if (game.collectedOres >= game.targetOres) {
         game.centrifuge.activated = true;
         game.centrifuge.state = "complete";
