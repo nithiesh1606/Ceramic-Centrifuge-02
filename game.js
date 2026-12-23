@@ -172,6 +172,12 @@ const game = {
     innerOk: true,
   },
   feedbackTexts: [],
+  tutorial: {
+    active: false,
+    step: 0,
+    spinTime: 0,
+    observeTime: 0,
+  },
   oreNodes: [],
   restartStatus: "none",
   time: 0,
@@ -289,6 +295,12 @@ function startLevel(levelIndex) {
   game.drum.dragging = false;
   game.collectorFlash = { left: 0, right: 0, inner: 0, leftOk: true, rightOk: true, innerOk: true };
   game.feedbackTexts = [];
+  game.tutorial = {
+    active: levelIndex === 0,
+    step: 0,
+    spinTime: 0,
+    observeTime: 0,
+  };
   game.restartStatus = "none";
   setGameState(GameState.PLAYING);
 }
@@ -511,6 +523,68 @@ function update(deltaSeconds) {
   }
 
   updateDrum(deltaSeconds);
+  updateTutorial(deltaSeconds);
+}
+
+function updateTutorial(deltaSeconds) {
+  const tut = game.tutorial;
+  if (!tut.active || game.state !== GameState.PLAYING) {
+    return;
+  }
+
+  const spinning = Math.abs(game.drum.angularSpeed) > 0.6;
+  if (tut.step === 0) {
+    if (spinning) {
+      tut.spinTime += deltaSeconds;
+      if (tut.spinTime >= 0.6) {
+        tut.step = 1;
+      }
+    }
+  } else if (tut.step === 1) {
+    if (spinning && game.oreNodes.some((o) => !o.collected && o.affectedByDrum)) {
+      tut.observeTime += deltaSeconds;
+      if (tut.observeTime >= 1.2) {
+        tut.step = 2;
+      }
+    }
+  } else if (tut.step === 2) {
+    if (game.collectedOres >= 1) {
+      tut.step = 3;
+    }
+  } else if (tut.step === 3 && game.collectedOres >= 2) {
+    tut.active = false;
+  }
+}
+
+function drawTutorial() {
+  const tut = game.tutorial;
+  if (!tut.active || game.state !== GameState.PLAYING) {
+    return;
+  }
+
+  const messages = [
+    "STEP 1/3  •  Hold Q / F or drag a drum to spin",
+    "STEP 2/3  •  Watch: LIGHT pulls in, HEAVY pushes out",
+    "STEP 3/3  •  Send HEAVY to outer rings, LIGHT to center",
+    "Great! Collect the remaining ores to finish",
+  ];
+  const text = messages[tut.step] || "";
+  if (!text) return;
+
+  ctx.save();
+  ctx.fillStyle = "rgba(22, 15, 12, 0.88)";
+  roundedRect(ctx, 360, 626, 560, 36, 8);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(217, 181, 138, 0.65)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = "#f4e2c2";
+  ctx.font = "700 15px Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(text, 640, 649);
+  ctx.textAlign = "left";
+  ctx.restore();
 }
 
 function normalizeAngleDelta(delta) {
@@ -1857,6 +1931,7 @@ function render() {
   }
 
   drawHud();
+  drawTutorial();
   drawStateScreen();
 }
 
