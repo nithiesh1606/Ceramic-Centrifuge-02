@@ -131,10 +131,19 @@ const game = {
     dragging: false,
     lastPointerAngle: 0,
     influenceRadius: 560,
-    innerZoneRadius: 175,
+    innerZoneRadius: 132,
     outerRingLeftX: 148,
     outerRingRightX: 1132,
   },
+  collectorFlash: {
+    left: 0,
+    right: 0,
+    inner: 0,
+    leftOk: true,
+    rightOk: true,
+    innerOk: true,
+  },
+  feedbackTexts: [],
   oreNodes: [],
   restartStatus: "none",
   time: 0,
@@ -248,6 +257,8 @@ function startLevel(levelIndex) {
   game.drum.direction = 1;
   game.drum.angularSpeed = level.centrifugeSpeed;
   game.drum.dragging = false;
+  game.collectorFlash = { left: 0, right: 0, inner: 0, leftOk: true, rightOk: true, innerOk: true };
+  game.feedbackTexts = [];
   game.restartStatus = "none";
   setGameState(GameState.PLAYING);
 }
@@ -538,11 +549,70 @@ function updateDrum(deltaSeconds) {
   updateOres(deltaSeconds);
 }
 
+function getAudioContext() {
+  if (!window._kilnAudioCtx) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      window._kilnAudioCtx = new AudioCtx();
+    }
+  }
+  if (window._kilnAudioCtx && window._kilnAudioCtx.state === "suspended") {
+    window._kilnAudioCtx.resume().catch(() => {});
+  }
+  return window._kilnAudioCtx || null;
+}
+
+function playTone(frequency, duration, type = "sine", volume = 0.08, delay = 0) {
+  const audioCtx = getAudioContext();
+  if (!audioCtx) return;
+  const now = audioCtx.currentTime + delay;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(frequency, now);
+  gain.gain.setValueAtTime(volume, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + duration + 0.02);
+}
+
+function playCollectSuccess() {
+  playTone(587.33, 0.14, "triangle", 0.09, 0);
+  playTone(880, 0.22, "triangle", 0.09, 0.08);
+}
+
+function playCollectReject() {
+  playTone(185, 0.12, "sawtooth", 0.055, 0);
+  playTone(135, 0.16, "sawtooth", 0.05, 0.07);
+}
+
+function spawnFeedback(text, x, y, color) {
+  game.feedbackTexts.push({ text, x, y, color, life: 1.0, maxLife: 1.0 });
+}
+
 function updateOres(deltaSeconds) {
+  game.collectorFlash.left = Math.max(0, game.collectorFlash.left - deltaSeconds * 2.2);
+  game.collectorFlash.right = Math.max(0, game.collectorFlash.right - deltaSeconds * 2.2);
+  game.collectorFlash.inner = Math.max(0, game.collectorFlash.inner - deltaSeconds * 2.2);
+
+  for (let i = game.feedbackTexts.length - 1; i >= 0; i -= 1) {
+    const item = game.feedbackTexts[i];
+    item.life -= deltaSeconds;
+    item.y -= 34 * deltaSeconds;
+    if (item.life <= 0) {
+      game.feedbackTexts.splice(i, 1);
+    }
+  }
+
   const active = game.oreNodes.filter((ore) => !ore.collected);
 
   // Integrate motion and damp velocities
   for (const ore of active) {
+    if (ore.rejectCooldown > 0) {
+      ore.rejectCooldown = Math.max(0, ore.rejectCooldown - deltaSeconds);
+    }
     const damp = Math.exp(-ore.drag * deltaSeconds);
     ore.vx *= damp;
     ore.vy *= damp;
@@ -573,6 +643,58 @@ function updateOres(deltaSeconds) {
     } else if (ore.y > maxY) {
       ore.y = maxY;
       ore.vy = -Math.abs(ore.vy) * ore.restitution;
+    }
+
+    // Collector ring detection & registration
+    const drum = game.drum;
+    const inLeftRing = Math.abs(ore.x - drum.outerRingLeftX) <= 64 && ore.y >= 542;
+    const inRightRing = Math.abs(ore.x - drum.outerRingRightX) <= 64 && ore.y >= 542;
+    const distToCore = Math.hypot(ore.x - drum.centerX, (ore.y - 30) - drum.centerY);
+    const inInnerRing = distToCore <= drum.innerZoneRadius && Math.abs(drum.angularSpeed) > 0.25;
+
+    if (inLeftRing || inRightRing) {
+      const side = inLeftRing ? "left" : "right";
+      const ringX = inLeftRing ? drum.outerRingLeftX : drum.outerRingRightX;
+      if (ore.weightClass === "HEAVY") {
+        ore.collected = true;
+        game.collectedOres += 1;
+        game.score += 150;
+        game.collectorFlash[side] = 1;
+        game.collectorFlash[`${side}Ok`] = true;
+        spawnFeedback(`+${150} ${ore.label}`, ringX, 534, "#74db92");
+        playCollectSuccess();
+        if (game.collectedOres >= game.targetOres) {
+          completeVictory();
+        }
+      } else if (!ore.rejectCooldown) {
+        ore.rejectCooldown = 0.7;
+        ore.vx = inLeftRing ? 140 : -140;
+        game.collectorFlash[side] = 1;
+        game.collectorFlash[`${side}Ok`] = false;
+        spawnFeedback("WRONG RING", ringX, 534, "#f07c6e");
+        playCollectReject();
+      }
+    } else if (inInnerRing) {
+      if (ore.weightClass === "LIGHT") {
+        ore.collected = true;
+        game.collectedOres += 1;
+        game.score += 150;
+        game.collectorFlash.inner = 1;
+        game.collectorFlash.innerOk = true;
+        spawnFeedback(`+${150} ${ore.label}`, drum.centerX, drum.centerY - 140, "#74db92");
+        playCollectSuccess();
+        if (game.collectedOres >= game.targetOres) {
+          completeVictory();
+        }
+      } else if (!ore.rejectCooldown) {
+        ore.rejectCooldown = 0.7;
+        const pushDir = ore.x >= drum.centerX ? 1 : -1;
+        ore.vx = pushDir * 180;
+        game.collectorFlash.inner = 1;
+        game.collectorFlash.innerOk = false;
+        spawnFeedback("HEAVY -> OUTER", drum.centerX, drum.centerY - 140, "#f07c6e");
+        playCollectReject();
+      }
     }
   }
 
@@ -926,21 +1048,49 @@ function drawKiln() {
 function drawCentrifuge() {
   // Outer collector rings for HEAVY ores (left and right sides)
   const spinGlow = clamp(Math.abs(game.drum.angularSpeed) / game.drum.maxSpeed, 0, 1);
-  for (const ringX of [game.drum.outerRingLeftX, game.drum.outerRingRightX]) {
+  const outerRings = [
+    { side: "left", x: game.drum.outerRingLeftX },
+    { side: "right", x: game.drum.outerRingRightX },
+  ];
+  for (const ring of outerRings) {
+    const flash = game.collectorFlash[ring.side];
+    const ok = game.collectorFlash[`${ring.side}Ok`];
     ctx.save();
-    ctx.translate(ringX, 578);
-    ctx.fillStyle = `rgba(127, 138, 150, ${0.14 + spinGlow * 0.16})`;
-    ctx.strokeStyle = `rgba(194, 204, 214, ${0.42 + spinGlow * 0.4})`;
-    ctx.lineWidth = 3;
+    ctx.translate(ring.x, 578);
+    if (flash > 0) {
+      ctx.fillStyle = ok
+        ? `rgba(116, 219, 146, ${0.22 + flash * 0.4})`
+        : `rgba(240, 124, 110, ${0.22 + flash * 0.4})`;
+      ctx.strokeStyle = ok ? "#74db92" : "#f07c6e";
+    } else {
+      ctx.fillStyle = `rgba(127, 138, 150, ${0.14 + spinGlow * 0.16})`;
+      ctx.strokeStyle = `rgba(194, 204, 214, ${0.42 + spinGlow * 0.4})`;
+    }
+    ctx.lineWidth = flash > 0 ? 4.5 : 3;
     ctx.beginPath();
     ctx.ellipse(0, 0, 62, 18, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = "#c2ccd6";
+    ctx.fillStyle = flash > 0 ? (ok ? "#a8f0bc" : "#ffb0a6") : "#c2ccd6";
     ctx.font = "700 9px Arial, sans-serif";
     ctx.textAlign = "center";
     ctx.fillText("HEAVY RING", 0, -24);
     ctx.textAlign = "left";
+    ctx.restore();
+  }
+
+  // Inner core collector ring flash for LIGHT ores
+  if (game.collectorFlash.inner > 0) {
+    const ok = game.collectorFlash.innerOk;
+    ctx.save();
+    ctx.translate(game.drum.centerX, game.drum.centerY);
+    ctx.strokeStyle = ok
+      ? `rgba(116, 219, 146, ${game.collectorFlash.inner * 0.9})`
+      : `rgba(240, 124, 110, ${game.collectorFlash.inner * 0.9})`;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(0, 0, game.drum.innerZoneRadius, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -1508,6 +1658,20 @@ function render() {
   drawPottery();
   drawCentrifuge();
   drawOresAndPlayer();
+
+  // Floating collector feedback texts
+  for (const item of game.feedbackTexts) {
+    ctx.save();
+    ctx.globalAlpha = clamp(item.life / item.maxLife, 0, 1);
+    ctx.font = "700 16px Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#160f0c";
+    ctx.fillText(item.text, item.x + 1, item.y + 1);
+    ctx.fillStyle = item.color;
+    ctx.fillText(item.text, item.x, item.y);
+    ctx.restore();
+  }
+
   drawHud();
   drawStateScreen();
 }
