@@ -1889,7 +1889,7 @@ function drawHud() {
   ctx.font = "600 16px Arial, sans-serif";
   ctx.textAlign = "right";
   ctx.fillText(
-    `LEVEL ${game.currentLevel + 1}  •  ${game.collectedOres}/${game.targetOres} ORE`,
+    `LEVEL ${game.currentLevel + 1}  •  ${game.collectedOres}/${game.targetOres} SEPARATED`,
     1221,
     54,
   );
