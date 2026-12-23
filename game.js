@@ -174,6 +174,10 @@ const game = {
     innerOk: true,
   },
   feedbackTexts: [],
+  particles: [],
+  shakeTime: 0,
+  shakeMag: 0,
+  sfxCooldown: 0,
   tutorial: {
     active: false,
     step: 0,
@@ -311,6 +315,10 @@ function startLevel(levelIndex) {
   game.drum.dragging = false;
   game.collectorFlash = { left: 0, right: 0, inner: 0, leftOk: true, rightOk: true, innerOk: true };
   game.feedbackTexts = [];
+  game.particles = [];
+  game.shakeTime = 0;
+  game.shakeMag = 0;
+  game.sfxCooldown = 0;
   game.tutorial = {
     active: levelIndex === 0,
     step: 0,
@@ -353,11 +361,16 @@ function returnToLevelSelection() {
 
 function completeVictory() {
   game.score += Math.max(0, Math.round(game.remainingTime * 10));
+  spawnSparks(640, 360, 18, "#74db92");
+  addShake(4, 0.2);
+  playVictoryFanfare();
   setGameState(GameState.VICTORY);
 }
 
 function completeDefeat() {
   game.remainingTime = 0;
+  addShake(5, 0.25);
+  playDefeatTone();
   setGameState(GameState.DEFEAT);
 }
 
@@ -559,6 +572,7 @@ function update(deltaSeconds) {
   updateDrum(deltaSeconds);
   updateWind(deltaSeconds);
   updateThermalCracks(deltaSeconds);
+  updateEffects(deltaSeconds);
   updateTutorial(deltaSeconds);
 }
 
@@ -583,6 +597,9 @@ function updateThermalCracks(deltaSeconds) {
       if (crack.timer <= 0) {
         crack.phase = "active";
         crack.timer = 2.4;
+        playCrackActivate();
+        spawnSparks(crack.x + crack.width * 0.5, crack.y - 6, 8, "#ff9e52");
+        addShake(2.8, 0.15);
       }
     } else if (crack.phase === "active") {
       // Check player contact while grounded
@@ -683,6 +700,8 @@ function updateWind(deltaSeconds) {
     if (wind.timer <= 0) {
       wind.phase = "gust";
       wind.timer = 2.2;
+      playWindWhoosh();
+      addShake(2.2, 0.18);
       wind.particles = Array.from({ length: 14 }, (_, i) => ({
         x: Math.random() * VIEW_WIDTH,
         y: 360 + (i * 19) % 240,
@@ -948,6 +967,72 @@ function playCollectReject() {
   playTone(135, 0.16, "sawtooth", 0.05, 0.07);
 }
 
+function playCollisionClink() {
+  if (game.sfxCooldown > 0) return;
+  game.sfxCooldown = 0.09;
+  playTone(420 + Math.random() * 140, 0.05, "triangle", 0.035, 0);
+}
+
+function playWindWhoosh() {
+  playTone(190, 0.35, "sine", 0.04, 0);
+  playTone(260, 0.45, "sine", 0.03, 0.08);
+}
+
+function playCrackActivate() {
+  playTone(120, 0.18, "sawtooth", 0.05, 0);
+  playTone(92, 0.24, "square", 0.03, 0.05);
+}
+
+function playVictoryFanfare() {
+  playTone(523.25, 0.16, "triangle", 0.09, 0);
+  playTone(659.25, 0.16, "triangle", 0.09, 0.1);
+  playTone(783.99, 0.28, "triangle", 0.1, 0.2);
+}
+
+function playDefeatTone() {
+  playTone(240, 0.2, "sawtooth", 0.06, 0);
+  playTone(180, 0.32, "sawtooth", 0.06, 0.14);
+}
+
+function addShake(magnitude, duration) {
+  game.shakeMag = Math.max(game.shakeMag, magnitude);
+  game.shakeTime = Math.max(game.shakeTime, duration);
+}
+
+function spawnSparks(x, y, count, color = "#ffd37a") {
+  for (let i = 0; i < count; i += 1) {
+    if (game.particles.length >= 60) break;
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 55 + Math.random() * 130;
+    game.particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 35,
+      color,
+      size: 2 + Math.random() * 2.5,
+      life: 0.35 + Math.random() * 0.25,
+      maxLife: 0.6,
+    });
+  }
+}
+
+function updateEffects(deltaSeconds) {
+  if (game.sfxCooldown > 0) game.sfxCooldown = Math.max(0, game.sfxCooldown - deltaSeconds);
+  if (game.shakeTime > 0) {
+    game.shakeTime = Math.max(0, game.shakeTime - deltaSeconds);
+    if (game.shakeTime === 0) game.shakeMag = 0;
+  }
+  for (let i = game.particles.length - 1; i >= 0; i -= 1) {
+    const p = game.particles[i];
+    p.life -= deltaSeconds;
+    p.x += p.vx * deltaSeconds;
+    p.y += p.vy * deltaSeconds;
+    p.vy += 220 * deltaSeconds;
+    if (p.life <= 0) game.particles.splice(i, 1);
+  }
+}
+
 function spawnFeedback(text, x, y, color) {
   game.feedbackTexts.push({ text, x, y, color, life: 1.0, maxLife: 1.0 });
 }
@@ -1074,6 +1159,7 @@ function updateOres(deltaSeconds) {
         game.collectorFlash[side] = 1;
         game.collectorFlash[`${side}Ok`] = true;
         spawnFeedback(`+${150} ${ore.label}`, ringX, 534, "#74db92");
+        spawnSparks(ringX, 560, 10, "#74db92");
         playCollectSuccess();
         if (game.collectedOres >= game.targetOres) {
           completeVictory();
@@ -2206,6 +2292,12 @@ function drawHud() {
 
 function render() {
   ctx.clearRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+  ctx.save();
+  if (game.shakeTime > 0 && game.shakeMag > 0) {
+    const sx = (Math.random() - 0.5) * 2 * game.shakeMag;
+    const sy = (Math.random() - 0.5) * 2 * game.shakeMag;
+    ctx.translate(sx, sy);
+  }
   drawBackground();
   drawKiln();
   drawThermalCracks();
@@ -2214,6 +2306,17 @@ function render() {
   drawCentrifuge();
   drawOresAndPlayer();
   drawWind();
+
+  // Lightweight sparks & glowing particles
+  for (const p of game.particles) {
+    ctx.save();
+    ctx.globalAlpha = clamp(p.life / p.maxLife, 0, 1);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
   // Floating collector feedback texts
   for (const item of game.feedbackTexts) {
@@ -2228,6 +2331,7 @@ function render() {
     ctx.restore();
   }
 
+  ctx.restore();
   drawHud();
   drawTutorial();
   drawStateScreen();
