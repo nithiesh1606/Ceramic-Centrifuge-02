@@ -21,6 +21,79 @@ const LEVELS = Object.freeze([
   { name: "Glaze Mastery", duration: 50, targetOres: 5, centrifugeSpeed: 0.62 },
 ]);
 
+const ORE_TYPES = Object.freeze({
+  mica: {
+    key: "mica",
+    name: "Mica Flake",
+    label: "MICA",
+    weightClass: "LIGHT",
+    color: "#e8d8a6",
+    strokeColor: "#fff3cc",
+    shape: "shard",
+    radius: 14,
+    density: 0.45,
+    mass: 0.45,
+    drag: 1.8,
+    restitution: 0.58,
+  },
+  clay: {
+    key: "clay",
+    name: "Raw Clay",
+    label: "CLAY",
+    weightClass: "LIGHT",
+    color: "#d48252",
+    strokeColor: "#f2b285",
+    shape: "pebble",
+    radius: 16,
+    density: 0.85,
+    mass: 0.85,
+    drag: 2.3,
+    restitution: 0.48,
+  },
+  quartz: {
+    key: "quartz",
+    name: "Quartz Node",
+    label: "QTZ",
+    weightClass: "HEAVY",
+    color: "#8fd1c8",
+    strokeColor: "#d3f6f1",
+    shape: "crystal",
+    radius: 18,
+    density: 1.35,
+    mass: 1.35,
+    drag: 3.0,
+    restitution: 0.42,
+  },
+  iron: {
+    key: "iron",
+    name: "Iron Ore",
+    label: "IRON",
+    weightClass: "HEAVY",
+    color: "#7f8a96",
+    strokeColor: "#c2ccd6",
+    shape: "hex",
+    radius: 20,
+    density: 2.15,
+    mass: 2.15,
+    drag: 3.9,
+    restitution: 0.34,
+  },
+  slag: {
+    key: "slag",
+    name: "Kiln Slag",
+    label: "SLAG",
+    weightClass: "HEAVY",
+    color: "#b8533b",
+    strokeColor: "#f09a78",
+    shape: "nugget",
+    radius: 22,
+    density: 2.75,
+    mass: 2.75,
+    drag: 4.6,
+    restitution: 0.28,
+  },
+});
+
 const game = {
   state: GameState.TITLE,
   previousState: GameState.TITLE,
@@ -106,30 +179,40 @@ function setGameState(nextState) {
 function createOreNodes(levelIndex) {
   const layouts = [
     [
-      { x: 300, y: 575 },
-      { x: 980, y: 575 },
-      { x: 760, y: 520 },
+      { x: 300, y: 575, type: "mica" },
+      { x: 760, y: 520, type: "clay" },
+      { x: 980, y: 575, type: "iron" },
     ],
     [
-      { x: 260, y: 575 },
-      { x: 430, y: 575 },
-      { x: 850, y: 575 },
-      { x: 1020, y: 575 },
+      { x: 260, y: 575, type: "mica" },
+      { x: 430, y: 575, type: "quartz" },
+      { x: 850, y: 575, type: "clay" },
+      { x: 1020, y: 575, type: "slag" },
     ],
     [
-      { x: 250, y: 575 },
-      { x: 390, y: 575 },
-      { x: 760, y: 520 },
-      { x: 890, y: 575 },
-      { x: 1030, y: 575 },
+      { x: 250, y: 575, type: "mica" },
+      { x: 390, y: 575, type: "quartz" },
+      { x: 760, y: 520, type: "clay" },
+      { x: 890, y: 575, type: "iron" },
+      { x: 1030, y: 575, type: "slag" },
     ],
   ];
 
-  return layouts[levelIndex].map((position, index) => ({
-    ...position,
-    collected: false,
-    id: index,
-  }));
+  return layouts[levelIndex].map((item, index) => {
+    const spec = ORE_TYPES[item.type] || ORE_TYPES.clay;
+    return {
+      id: index,
+      x: item.x,
+      y: item.y,
+      vx: 0,
+      vy: 0,
+      angle: 0,
+      angularVelocity: 0,
+      collected: false,
+      affectedByDrum: false,
+      ...spec,
+    };
+  });
 }
 
 function startLevel(levelIndex) {
@@ -391,7 +474,7 @@ function updateDrum(deltaSeconds) {
   game.centrifugeSpeed = drum.angularSpeed;
   game.centrifuge.speed = drum.angularSpeed;
 
-  // Affect nearby uncollected ore tokens with tangential drift from drum rotation
+  // Affect nearby uncollected ore tokens based on density/mass physics
   if (Math.abs(drum.angularSpeed) > 0.05) {
     for (const ore of game.oreNodes) {
       if (ore.collected) {
@@ -402,12 +485,20 @@ function updateDrum(deltaSeconds) {
       const dy = (ore.y - 30) - drum.centerY;
       const dist = Math.hypot(dx, dy);
       if (dist > 0.01 && dist <= drum.influenceRadius) {
-        const strength = (1 - dist / drum.influenceRadius);
+        const proximity = 1 - dist / drum.influenceRadius;
+        const invMass = 1 / Math.max(0.35, ore.mass);
         const tangentX = -dy / dist;
         const tangentY = dx / dist;
-        const push = drum.angularSpeed * strength * 48 * deltaSeconds;
-        ore.x = clamp(ore.x + tangentX * push, 80, 1200);
-        ore.y = clamp(ore.y + tangentY * push * 0.25, 490, 595);
+        const radialX = dx / dist;
+        const radialY = dy / dist;
+
+        // Lightweight tokens accelerate tangentially & drift outward faster
+        const tangentialForce = drum.angularSpeed * proximity * 145 * invMass;
+        const centrifugalForce = (ore.weightClass === "LIGHT" ? 1 : -0.35) * Math.abs(drum.angularSpeed) * proximity * 24 * invMass;
+
+        ore.vx += (tangentX * tangentialForce + radialX * centrifugalForce) * deltaSeconds;
+        ore.vy += (tangentY * tangentialForce * 0.25 + radialY * centrifugalForce * 0.18) * deltaSeconds;
+        ore.angularVelocity += drum.angularSpeed * proximity * 1.4 * invMass * deltaSeconds;
         ore.affectedByDrum = true;
       } else {
         ore.affectedByDrum = false;
@@ -416,6 +507,85 @@ function updateDrum(deltaSeconds) {
   } else {
     for (const ore of game.oreNodes) {
       ore.affectedByDrum = false;
+    }
+  }
+
+  updateOres(deltaSeconds);
+}
+
+function updateOres(deltaSeconds) {
+  const active = game.oreNodes.filter((ore) => !ore.collected);
+
+  // Integrate motion and damp velocities
+  for (const ore of active) {
+    const damp = Math.exp(-ore.drag * deltaSeconds);
+    ore.vx *= damp;
+    ore.vy *= damp;
+    ore.angularVelocity *= Math.exp(-3.2 * deltaSeconds);
+
+    // Subtle gravity bias pulls heavyweight materials toward the floor
+    ore.vy += ore.density * 28 * deltaSeconds;
+
+    ore.x += ore.vx * deltaSeconds;
+    ore.y += ore.vy * deltaSeconds;
+    ore.angle += ore.angularVelocity * deltaSeconds;
+
+    const minX = 76 + ore.radius;
+    const maxX = 1204 - ore.radius;
+    if (ore.x < minX) {
+      ore.x = minX;
+      ore.vx = Math.abs(ore.vx) * ore.restitution;
+    } else if (ore.x > maxX) {
+      ore.x = maxX;
+      ore.vx = -Math.abs(ore.vx) * ore.restitution;
+    }
+
+    const minY = 486;
+    const maxY = 594;
+    if (ore.y < minY) {
+      ore.y = minY;
+      ore.vy = Math.abs(ore.vy) * ore.restitution;
+    } else if (ore.y > maxY) {
+      ore.y = maxY;
+      ore.vy = -Math.abs(ore.vy) * ore.restitution;
+    }
+  }
+
+  // Pairwise circle-circle collision detection and mass-weighted resolution
+  for (let i = 0; i < active.length; i += 1) {
+    for (let j = i + 1; j < active.length; j += 1) {
+      const a = active[i];
+      const b = active[j];
+      const dx = b.x - a.x;
+      const dy = (b.y - 30) - (a.y - 30);
+      const dist = Math.hypot(dx, dy);
+      const minDist = a.radius + b.radius + 4;
+
+      if (dist > 0.001 && dist < minDist) {
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const overlap = minDist - dist;
+        const totalMass = a.mass + b.mass;
+        const aShare = b.mass / totalMass;
+        const bShare = a.mass / totalMass;
+
+        a.x -= nx * overlap * aShare;
+        a.y -= ny * overlap * aShare * 0.4;
+        b.x += nx * overlap * bShare;
+        b.y += ny * overlap * bShare * 0.4;
+
+        const rvx = b.vx - a.vx;
+        const rvy = b.vy - a.vy;
+        const velAlongNormal = rvx * nx + rvy * ny;
+        if (velAlongNormal < 0) {
+          const restitution = Math.min(a.restitution, b.restitution);
+          const impulse = (-(1 + restitution) * velAlongNormal) / (1 / a.mass + 1 / b.mass);
+          a.vx -= (impulse / a.mass) * nx;
+          a.vy -= (impulse / a.mass) * ny * 0.4;
+          b.vx += (impulse / b.mass) * nx;
+          b.vy += (impulse / b.mass) * ny * 0.4;
+        }
+      }
     }
   }
 }
@@ -953,6 +1123,42 @@ function drawWorkshopDetails() {
   ctx.fill();
 }
 
+function drawOreShape(context, ore) {
+  const r = ore.radius;
+  context.beginPath();
+  if (ore.shape === "shard") {
+    context.moveTo(0, -r * 1.15);
+    context.lineTo(r * 0.72, -r * 0.15);
+    context.lineTo(r * 0.28, r * 0.95);
+    context.lineTo(-r * 0.65, r * 0.35);
+    context.lineTo(-r * 0.55, -r * 0.55);
+  } else if (ore.shape === "pebble") {
+    context.ellipse(0, 0, r * 0.95, r * 0.76, 0, 0, Math.PI * 2);
+  } else if (ore.shape === "crystal") {
+    context.moveTo(0, -r * 1.1);
+    context.lineTo(r * 0.85, -r * 0.35);
+    context.lineTo(r * 0.62, r * 0.85);
+    context.lineTo(-r * 0.62, r * 0.85);
+    context.lineTo(-r * 0.85, -r * 0.35);
+  } else if (ore.shape === "hex") {
+    for (let i = 0; i < 6; i += 1) {
+      const a = (Math.PI / 3) * i - Math.PI / 6;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) context.moveTo(px, py);
+      else context.lineTo(px, py);
+    }
+  } else {
+    context.moveTo(-r * 0.85, r * 0.45);
+    context.lineTo(-r * 0.65, -r * 0.65);
+    context.lineTo(r * 0.15, -r * 0.92);
+    context.lineTo(r * 0.9, -r * 0.25);
+    context.lineTo(r * 0.78, r * 0.68);
+    context.lineTo(-r * 0.18, r * 0.88);
+  }
+  context.closePath();
+}
+
 function drawOresAndPlayer() {
   if (game.state === GameState.TITLE || game.state === GameState.LEVEL_SELECTION) {
     return;
@@ -967,27 +1173,34 @@ function drawOresAndPlayer() {
     ctx.translate(ore.x, ore.y - 30);
     ctx.fillStyle = "#201712";
     ctx.beginPath();
-    ctx.ellipse(0, 18, 18, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, ore.radius + 3, ore.radius + 2, 7, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = "#d7a04b";
-    ctx.beginPath();
-    ctx.moveTo(-16, 10);
-    ctx.lineTo(-11, -10);
-    ctx.lineTo(0, -18);
-    ctx.lineTo(13, -8);
-    ctx.lineTo(16, 10);
-    ctx.closePath();
+    ctx.save();
+    ctx.rotate(ore.angle);
+    ctx.fillStyle = ore.color;
+    drawOreShape(ctx, ore);
     ctx.fill();
-    ctx.strokeStyle = "#f4da8a";
+    ctx.strokeStyle = ore.strokeColor;
     ctx.lineWidth = 2;
     ctx.stroke();
+    ctx.restore();
+
+    // Compact visual identification badge (type + density)
+    ctx.fillStyle = ore.weightClass === "LIGHT" ? "rgba(232, 216, 166, 0.92)" : "rgba(38, 30, 26, 0.9)";
+    roundedRect(ctx, -20, -ore.radius - 20, 40, 14, 4);
+    ctx.fill();
+    ctx.fillStyle = ore.weightClass === "LIGHT" ? "#261c14" : "#f0d7b8";
+    ctx.font = "700 8px Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(`${ore.label} ${ore.density.toFixed(1)}`, 0, -ore.radius - 10);
+    ctx.textAlign = "left";
 
     if (ore.affectedByDrum) {
       ctx.strokeStyle = "rgba(255, 178, 86, 0.72)";
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(0, -4, 24, 0, Math.PI * 2);
+      ctx.arc(0, 0, ore.radius + 7, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -1002,7 +1215,7 @@ function drawOresAndPlayer() {
       ctx.lineWidth = 3;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
-      ctx.arc(0, -4, 27, 0, Math.PI * 2);
+      ctx.arc(0, 0, ore.radius + 11, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();
