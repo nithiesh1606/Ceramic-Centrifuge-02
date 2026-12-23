@@ -16,9 +16,37 @@ const GameState = Object.freeze({
 });
 
 const LEVELS = Object.freeze([
-  { name: "Clay Intake", duration: 75, targetOres: 3, centrifugeSpeed: 0.35 },
-  { name: "Firing Chamber", duration: 60, targetOres: 4, centrifugeSpeed: 0.48 },
-  { name: "Glaze Mastery", duration: 50, targetOres: 5, centrifugeSpeed: 0.62 },
+  {
+    name: "Clay Intake",
+    duration: 75,
+    targetOres: 4,
+    centrifugeSpeed: 0.35,
+    hazards: { thermalCracks: false, windGusts: false },
+    centrifugeNodes: [
+      { id: 0, x: 480, y: 488, radius: 92, label: "NODE A" },
+      { id: 1, x: 800, y: 488, radius: 92, label: "NODE B" },
+    ],
+  },
+  {
+    name: "Firing Chamber",
+    duration: 60,
+    targetOres: 4,
+    centrifugeSpeed: 0.48,
+    hazards: { thermalCracks: false, windGusts: false },
+    centrifugeNodes: [
+      { id: 0, x: 640, y: 488, radius: 122, label: "MAIN" },
+    ],
+  },
+  {
+    name: "Glaze Mastery",
+    duration: 50,
+    targetOres: 5,
+    centrifugeSpeed: 0.62,
+    hazards: { thermalCracks: false, windGusts: false },
+    centrifugeNodes: [
+      { id: 0, x: 640, y: 488, radius: 122, label: "MAIN" },
+    ],
+  },
 ]);
 
 const ORE_TYPES = Object.freeze({
@@ -191,9 +219,10 @@ function setGameState(nextState) {
 function createOreNodes(levelIndex) {
   const layouts = [
     [
-      { x: 300, y: 575, type: "mica" },
-      { x: 760, y: 520, type: "clay" },
-      { x: 980, y: 575, type: "iron" },
+      { x: 350, y: 575, type: "mica" },
+      { x: 560, y: 540, type: "clay" },
+      { x: 720, y: 540, type: "quartz" },
+      { x: 930, y: 575, type: "iron" },
     ],
     [
       { x: 260, y: 575, type: "mica" },
@@ -253,6 +282,7 @@ function startLevel(levelIndex) {
     speed: level.centrifugeSpeed,
     activated: false,
   };
+  game.centrifugeNodes = level.centrifugeNodes.map((node) => ({ ...node }));
   game.drum.angle = 0;
   game.drum.direction = 1;
   game.drum.angularSpeed = level.centrifugeSpeed;
@@ -1174,6 +1204,78 @@ function drawCentrifuge() {
     ctx.arc(0, 0, game.drum.innerZoneRadius, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
+  }
+
+  // If Level 1 has two connected centrifuge nodes, draw the connecting conduit & dual drums
+  if (game.centrifugeNodes.length === 2) {
+    const [leftNode, rightNode] = game.centrifugeNodes;
+    // Connecting industrial transfer pipe between Node A and Node B
+    ctx.save();
+    ctx.fillStyle = "#2b211c";
+    ctx.fillRect(leftNode.x, leftNode.y - 18, rightNode.x - leftNode.x, 36);
+    ctx.fillStyle = "#8a7562";
+    ctx.fillRect(leftNode.x, leftNode.y - 12, rightNode.x - leftNode.x, 8);
+    ctx.fillStyle = "#4d3d33";
+    ctx.fillRect(leftNode.x, leftNode.y + 4, rightNode.x - leftNode.x, 10);
+    ctx.restore();
+
+    for (const node of game.centrifugeNodes) {
+      ctx.save();
+      ctx.translate(node.x, node.y + 18);
+
+      ctx.fillStyle = "#201915";
+      ctx.fillRect(-108, 42, 216, 48);
+      ctx.fillStyle = "#9d8875";
+      ctx.fillRect(-108, 42, 216, 10);
+
+      ctx.fillStyle = "#b5a697";
+      ctx.beginPath();
+      ctx.arc(0, -18, node.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#45372f";
+      ctx.lineWidth = 8;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, -18, node.radius * 0.72, 0, Math.PI * 2);
+      ctx.fillStyle = "#4b3a31";
+      ctx.fill();
+      ctx.strokeStyle = "#d7cbbb";
+      ctx.lineWidth = 5;
+      ctx.stroke();
+
+      ctx.save();
+      ctx.translate(0, -18);
+      ctx.rotate(game.drum.angle * (node.id === 0 ? 1 : -1));
+      ctx.strokeStyle = "#bcaea1";
+      ctx.lineWidth = 12;
+      ctx.lineCap = "round";
+      for (let i = 0; i < 4; i += 1) {
+        ctx.rotate(Math.PI / 2);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(node.radius * 0.52, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.fillStyle = "#d9d0c2";
+      ctx.beginPath();
+      ctx.arc(0, -18, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#b46c3f";
+      ctx.beginPath();
+      ctx.arc(0, -18, 13, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#e8d8bf";
+      ctx.font = "700 10px Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(node.label, 0, 68);
+      ctx.textAlign = "left";
+      ctx.restore();
+    }
+    return;
   }
 
   ctx.save();
