@@ -130,7 +130,10 @@ const game = {
     deceleration: 3.2,
     dragging: false,
     lastPointerAngle: 0,
-    influenceRadius: 280,
+    influenceRadius: 560,
+    innerZoneRadius: 175,
+    outerRingLeftX: 148,
+    outerRingRightX: 1132,
   },
   oreNodes: [],
   restartStatus: "none",
@@ -474,8 +477,10 @@ function updateDrum(deltaSeconds) {
   game.centrifugeSpeed = drum.angularSpeed;
   game.centrifuge.speed = drum.angularSpeed;
 
-  // Affect nearby uncollected ore tokens based on density/mass physics
-  if (Math.abs(drum.angularSpeed) > 0.05) {
+  // Centrifugal separation forces driven by drum spin (omega^2 * r)
+  const spinSpeed = Math.abs(drum.angularSpeed);
+  if (spinSpeed > 0.05) {
+    const omegaSq = spinSpeed * spinSpeed;
     for (const ore of game.oreNodes) {
       if (ore.collected) {
         continue;
@@ -485,24 +490,44 @@ function updateDrum(deltaSeconds) {
       const dy = (ore.y - 30) - drum.centerY;
       const dist = Math.hypot(dx, dy);
       if (dist > 0.01 && dist <= drum.influenceRadius) {
-        const proximity = 1 - dist / drum.influenceRadius;
-        const invMass = 1 / Math.max(0.35, ore.mass);
-        const tangentX = -dy / dist;
-        const tangentY = dx / dist;
+        const proximity = clamp(1 - dist / drum.influenceRadius, 0.15, 1);
         const radialX = dx / dist;
         const radialY = dy / dist;
+        const tangentX = -dy / dist;
+        const tangentY = dx / dist;
+        const invMass = 1 / Math.max(0.35, ore.mass);
 
-        // Lightweight tokens accelerate tangentially & drift outward faster
-        const tangentialForce = drum.angularSpeed * proximity * 145 * invMass;
-        const centrifugalForce = (ore.weightClass === "LIGHT" ? 1 : -0.35) * Math.abs(drum.angularSpeed) * proximity * 24 * invMass;
+        // Tangential swirl follows drum direction; lighter ores swirl faster
+        const tangentialForce = drum.angularSpeed * proximity * 120 * invMass;
 
-        ore.vx += (tangentX * tangentialForce + radialX * centrifugalForce) * deltaSeconds;
-        ore.vy += (tangentY * tangentialForce * 0.25 + radialY * centrifugalForce * 0.18) * deltaSeconds;
+        // Separation rule:
+        // - HEAVY ores (density >= 1.0): centrifugal force drives them OUTWARD toward outer collector rings
+        // - LIGHT ores (density < 1.0): buoyancy/vortex draws them INWARD toward the drum inner core
+        let radialForce = 0;
+        if (ore.weightClass === "HEAVY") {
+          const outwardDir = dx >= 0 ? 1 : -1;
+          radialForce = omegaSq * ore.density * 38 * proximity;
+          ore.vx += (outwardDir * radialForce + tangentX * tangentialForce * 0.45) * deltaSeconds;
+          ore.vy += (tangentY * tangentialForce * 0.15) * deltaSeconds;
+        } else {
+          radialForce = -omegaSq * (1.25 - ore.density) * 95 * proximity;
+          ore.vx += (radialX * radialForce + tangentX * tangentialForce) * deltaSeconds;
+          ore.vy += (radialY * radialForce * 0.45 + tangentY * tangentialForce * 0.2) * deltaSeconds;
+        }
+
         ore.angularVelocity += drum.angularSpeed * proximity * 1.4 * invMass * deltaSeconds;
         ore.affectedByDrum = true;
       } else {
         ore.affectedByDrum = false;
       }
+
+      // Check separation zone status
+      const inOuterRing =
+        ore.x <= drum.outerRingLeftX + 75 || ore.x >= drum.outerRingRightX - 75;
+      const inInnerCore = dist <= drum.innerZoneRadius;
+      ore.separated =
+        (ore.weightClass === "HEAVY" && inOuterRing) ||
+        (ore.weightClass === "LIGHT" && inInnerCore);
     }
   } else {
     for (const ore of game.oreNodes) {
@@ -899,6 +924,26 @@ function drawKiln() {
 }
 
 function drawCentrifuge() {
+  // Outer collector rings for HEAVY ores (left and right sides)
+  const spinGlow = clamp(Math.abs(game.drum.angularSpeed) / game.drum.maxSpeed, 0, 1);
+  for (const ringX of [game.drum.outerRingLeftX, game.drum.outerRingRightX]) {
+    ctx.save();
+    ctx.translate(ringX, 578);
+    ctx.fillStyle = `rgba(127, 138, 150, ${0.14 + spinGlow * 0.16})`;
+    ctx.strokeStyle = `rgba(194, 204, 214, ${0.42 + spinGlow * 0.4})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 62, 18, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#c2ccd6";
+    ctx.font = "700 9px Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("HEAVY RING", 0, -24);
+    ctx.textAlign = "left";
+    ctx.restore();
+  }
+
   ctx.save();
   ctx.translate(640, 506);
 
@@ -1196,7 +1241,13 @@ function drawOresAndPlayer() {
     ctx.fillText(`${ore.label} ${ore.density.toFixed(1)}`, 0, -ore.radius - 10);
     ctx.textAlign = "left";
 
-    if (ore.affectedByDrum) {
+    if (ore.separated) {
+      ctx.strokeStyle = "rgba(116, 219, 146, 0.92)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, ore.radius + 9, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (ore.affectedByDrum) {
       ctx.strokeStyle = "rgba(255, 178, 86, 0.72)";
       ctx.lineWidth = 2.5;
       ctx.beginPath();
