@@ -32,7 +32,7 @@ const LEVELS = Object.freeze([
     duration: 60,
     targetOres: 4,
     centrifugeSpeed: 0.48,
-    hazards: { thermalCracks: false, windGusts: false },
+    hazards: { thermalCracks: false, windGusts: true },
     centrifugeNodes: [
       { id: 0, x: 640, y: 488, radius: 122, label: "MAIN" },
     ],
@@ -178,6 +178,15 @@ const game = {
     spinTime: 0,
     observeTime: 0,
   },
+  wind: {
+    enabled: false,
+    phase: "calm",
+    timer: 5.0,
+    direction: 1,
+    strength: 0,
+    maxForce: 220,
+    particles: [],
+  },
   oreNodes: [],
   restartStatus: "none",
   time: 0,
@@ -300,6 +309,15 @@ function startLevel(levelIndex) {
     step: 0,
     spinTime: 0,
     observeTime: 0,
+  };
+  game.wind = {
+    enabled: Boolean(level.hazards && level.hazards.windGusts),
+    phase: "calm",
+    timer: 4.5,
+    direction: 1,
+    strength: 0,
+    maxForce: 220,
+    particles: [],
   };
   game.restartStatus = "none";
   setGameState(GameState.PLAYING);
@@ -523,7 +541,97 @@ function update(deltaSeconds) {
   }
 
   updateDrum(deltaSeconds);
+  updateWind(deltaSeconds);
   updateTutorial(deltaSeconds);
+}
+
+function updateWind(deltaSeconds) {
+  const wind = game.wind;
+  if (!wind.enabled || game.state !== GameState.PLAYING) {
+    wind.strength = 0;
+    return;
+  }
+
+  wind.timer -= deltaSeconds;
+  if (wind.phase === "calm") {
+    wind.strength = 0;
+    if (wind.timer <= 0) {
+      wind.phase = "warning";
+      wind.timer = 1.6;
+      wind.direction = wind.direction === 1 ? -1 : 1;
+    }
+  } else if (wind.phase === "warning") {
+    wind.strength = 0;
+    if (wind.timer <= 0) {
+      wind.phase = "gust";
+      wind.timer = 2.2;
+      wind.particles = Array.from({ length: 14 }, (_, i) => ({
+        x: Math.random() * VIEW_WIDTH,
+        y: 360 + (i * 19) % 240,
+        len: 60 + Math.random() * 80,
+        speed: 480 + Math.random() * 260,
+      }));
+    }
+  } else if (wind.phase === "gust") {
+    wind.strength = Math.sin(clamp(wind.timer / 2.2, 0, 1) * Math.PI);
+    for (const p of wind.particles) {
+      p.x += wind.direction * p.speed * deltaSeconds;
+      if (wind.direction > 0 && p.x > VIEW_WIDTH + 100) p.x = -120;
+      if (wind.direction < 0 && p.x < -120) p.x = VIEW_WIDTH + 100;
+    }
+
+    // Apply directional wind force: lightweight ores pushed strongly, heavy ores resist
+    for (const ore of game.oreNodes) {
+      if (ore.collected) continue;
+      const resistance = ore.weightClass === "HEAVY" ? 0.25 : 1.0;
+      const invMass = 1 / Math.max(0.45, ore.mass);
+      ore.vx += wind.direction * wind.maxForce * wind.strength * invMass * resistance * deltaSeconds;
+    }
+
+    if (wind.timer <= 0) {
+      wind.phase = "calm";
+      wind.timer = 5.0;
+      wind.strength = 0;
+      wind.particles = [];
+    }
+  }
+}
+
+function drawWind() {
+  const wind = game.wind;
+  if (!wind.enabled || game.state !== GameState.PLAYING) {
+    return;
+  }
+
+  if (wind.phase === "warning") {
+    const pulse = 0.55 + 0.45 * Math.sin(game.time * 14);
+    ctx.save();
+    ctx.fillStyle = `rgba(34, 24, 18, ${0.78 * pulse})`;
+    roundedRect(ctx, 490, 88, 300, 34, 7);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(143, 209, 200, ${0.5 + 0.5 * pulse})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = "#c9f2ec";
+    ctx.font = "700 14px Arial, sans-serif";
+    ctx.textAlign = "center";
+    const arrow = wind.direction > 0 ? ">>>" : "<<<";
+    ctx.fillText(`WIND GUST WARNING  ${arrow}`, 640, 110);
+    ctx.textAlign = "left";
+    ctx.restore();
+  } else if (wind.phase === "gust") {
+    ctx.save();
+    ctx.strokeStyle = `rgba(195, 232, 226, ${0.18 + wind.strength * 0.34})`;
+    ctx.lineWidth = 2.5;
+    for (const p of wind.particles) {
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x - wind.direction * p.len, p.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 }
 
 function updateTutorial(deltaSeconds) {
@@ -1916,6 +2024,7 @@ function render() {
   drawPottery();
   drawCentrifuge();
   drawOresAndPlayer();
+  drawWind();
 
   // Floating collector feedback texts
   for (const item of game.feedbackTexts) {
