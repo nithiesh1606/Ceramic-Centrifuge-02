@@ -32,7 +32,7 @@ const LEVELS = Object.freeze([
     duration: 60,
     targetOres: 4,
     centrifugeSpeed: 0.48,
-    hazards: { thermalCracks: false, windGusts: true },
+    hazards: { thermalCracks: true, windGusts: true },
     centrifugeNodes: [
       { id: 0, x: 640, y: 488, radius: 122, label: "MAIN" },
     ],
@@ -187,6 +187,11 @@ const game = {
     maxForce: 220,
     particles: [],
   },
+  thermalCracks: {
+    enabled: false,
+    hitCooldown: 0,
+    cracks: [],
+  },
   oreNodes: [],
   restartStatus: "none",
   time: 0,
@@ -318,6 +323,15 @@ function startLevel(levelIndex) {
     strength: 0,
     maxForce: 220,
     particles: [],
+  };
+  game.thermalCracks = {
+    enabled: Boolean(level.hazards && level.hazards.thermalCracks),
+    hitCooldown: 0,
+    cracks: [
+      { x: 245, y: 618, width: 136, phase: "dormant", timer: 2.2 },
+      { x: 895, y: 618, width: 136, phase: "dormant", timer: 4.6 },
+      { x: 70, y: 584, width: 140, phase: "dormant", timer: 6.4 },
+    ],
   };
   game.restartStatus = "none";
   setGameState(GameState.PLAYING);
@@ -542,7 +556,109 @@ function update(deltaSeconds) {
 
   updateDrum(deltaSeconds);
   updateWind(deltaSeconds);
+  updateThermalCracks(deltaSeconds);
   updateTutorial(deltaSeconds);
+}
+
+function updateThermalCracks(deltaSeconds) {
+  const tc = game.thermalCracks;
+  if (!tc.enabled || game.state !== GameState.PLAYING) {
+    return;
+  }
+
+  if (tc.hitCooldown > 0) {
+    tc.hitCooldown = Math.max(0, tc.hitCooldown - deltaSeconds);
+  }
+
+  for (const crack of tc.cracks) {
+    crack.timer -= deltaSeconds;
+    if (crack.phase === "dormant") {
+      if (crack.timer <= 0) {
+        crack.phase = "warning";
+        crack.timer = 2.0;
+      }
+    } else if (crack.phase === "warning") {
+      if (crack.timer <= 0) {
+        crack.phase = "active";
+        crack.timer = 2.4;
+      }
+    } else if (crack.phase === "active") {
+      // Check player contact while grounded
+      const px = game.playerPosition.x;
+      const py = game.playerPosition.y;
+      if (
+        tc.hitCooldown === 0 &&
+        game.player.jumpOffset < 18 &&
+        px >= crack.x &&
+        px <= crack.x + crack.width &&
+        Math.abs(py - crack.y) <= 56
+      ) {
+        tc.hitCooldown = 1.0;
+        game.remainingTime = Math.max(0, game.remainingTime - 1);
+        const knockDir = px < crack.x + crack.width / 2 ? -1 : 1;
+        game.playerPosition.x = clamp(px + knockDir * 36, 54, 1226);
+        spawnFeedback("THERMAL HAZARD! -1s", px, py - 48, "#ff824d");
+        playCollectReject();
+      }
+
+      if (crack.timer <= 0) {
+        crack.phase = "dormant";
+        crack.timer = 4.2;
+      }
+    }
+  }
+}
+
+function drawThermalCracks() {
+  const tc = game.thermalCracks;
+  if (!tc.enabled || game.state !== GameState.PLAYING) {
+    return;
+  }
+
+  for (const crack of tc.cracks) {
+    ctx.save();
+    if (crack.phase === "dormant") {
+      ctx.strokeStyle = "rgba(88, 42, 26, 0.55)";
+      ctx.lineWidth = 3;
+    } else if (crack.phase === "warning") {
+      const pulse = 0.45 + 0.55 * Math.sin(game.time * 16);
+      ctx.fillStyle = `rgba(255, 145, 42, ${0.12 + pulse * 0.2})`;
+      ctx.fillRect(crack.x, crack.y - 6, crack.width, 16);
+      ctx.strokeStyle = `rgba(255, 184, 68, ${0.6 + pulse * 0.4})`;
+      ctx.lineWidth = 4;
+    } else {
+      const flicker = 0.75 + 0.25 * Math.sin(game.time * 24);
+      ctx.fillStyle = `rgba(255, 86, 28, ${0.28 + flicker * 0.25})`;
+      ctx.fillRect(crack.x - 4, crack.y - 14, crack.width + 8, 24);
+      ctx.strokeStyle = `rgba(255, 224, 128, ${0.85 * flicker})`;
+      ctx.lineWidth = 5;
+    }
+
+    // Jagged glowing crack line
+    ctx.beginPath();
+    ctx.moveTo(crack.x, crack.y);
+    ctx.lineTo(crack.x + crack.width * 0.22, crack.y + 4);
+    ctx.lineTo(crack.x + crack.width * 0.44, crack.y - 3);
+    ctx.lineTo(crack.x + crack.width * 0.68, crack.y + 5);
+    ctx.lineTo(crack.x + crack.width * 0.85, crack.y - 2);
+    ctx.lineTo(crack.x + crack.width, crack.y + 2);
+    ctx.stroke();
+
+    if (crack.phase === "warning") {
+      ctx.fillStyle = "#ffd384";
+      ctx.font = "700 9px Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("CRACK HEATING", crack.x + crack.width / 2, crack.y - 10);
+      ctx.textAlign = "left";
+    } else if (crack.phase === "active") {
+      ctx.fillStyle = "#ffefe0";
+      ctx.font = "700 9px Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("ACTIVE HEAT", crack.x + crack.width / 2, crack.y - 18);
+      ctx.textAlign = "left";
+    }
+    ctx.restore();
+  }
 }
 
 function updateWind(deltaSeconds) {
@@ -2020,6 +2136,7 @@ function render() {
   ctx.clearRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
   drawBackground();
   drawKiln();
+  drawThermalCracks();
   drawWorkshopDetails();
   drawPottery();
   drawCentrifuge();
