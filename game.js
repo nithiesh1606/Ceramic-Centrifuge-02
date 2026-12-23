@@ -2107,37 +2107,101 @@ function drawHud() {
     return;
   }
 
-  ctx.fillStyle = "rgba(20, 14, 12, 0.72)";
-  roundedRect(ctx, 34, 26, 250, 44, 7);
+  ctx.fillStyle = "rgba(22, 15, 12, 0.84)";
+  roundedRect(ctx, 34, 26, 264, 44, 8);
   ctx.fill();
-  ctx.fillStyle = "#e8d8bf";
-  ctx.font = "700 20px Georgia, serif";
-  ctx.fillText("G0711  |  CERAMIC CENTRIFUGE", 52, 54);
+  ctx.strokeStyle = "rgba(176, 134, 96, 0.6)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = "#f1dfc1";
+  ctx.font = "700 18px Georgia, serif";
+  ctx.fillText("G0711  |  CERAMIC CENTRIFUGE", 50, 54);
 
-  ctx.fillStyle = "rgba(20, 14, 12, 0.72)";
-  roundedRect(ctx, 1002, 26, 244, 44, 7);
+  // Top-right progress panel with bar
+  ctx.fillStyle = "rgba(22, 15, 12, 0.84)";
+  roundedRect(ctx, 976, 26, 270, 56, 8);
   ctx.fill();
-  ctx.fillStyle = "#d9b58a";
-  ctx.font = "600 16px Arial, sans-serif";
+  ctx.strokeStyle = "rgba(176, 134, 96, 0.6)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = "#e8c391";
+  ctx.font = "700 15px Arial, sans-serif";
   ctx.textAlign = "right";
   ctx.fillText(
     `LEVEL ${game.currentLevel + 1}  •  ${game.collectedOres}/${game.targetOres} SEPARATED`,
-    1221,
-    54,
+    1228,
+    49,
   );
   ctx.textAlign = "left";
-
-  ctx.fillStyle = "rgba(20, 14, 12, 0.72)";
-  roundedRect(ctx, 34, 82, 226, 98, 7);
+  const progress = game.targetOres > 0 ? clamp(game.collectedOres / game.targetOres, 0, 1) : 0;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+  roundedRect(ctx, 994, 60, 234, 10, 5);
   ctx.fill();
-  ctx.fillStyle = "#ead8bc";
+  ctx.fillStyle = progress >= 1 ? "#74db92" : "#e39c52";
+  if (progress > 0) {
+    roundedRect(ctx, 994, 60, Math.max(10, 234 * progress), 10, 5);
+    ctx.fill();
+  }
+
+  // Left stats panel: Score, Time (warns red <= 15s), Drum
+  ctx.fillStyle = "rgba(22, 15, 12, 0.84)";
+  roundedRect(ctx, 34, 82, 236, 98, 8);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(176, 134, 96, 0.5)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = "#f1dfc1";
   ctx.font = "700 16px Arial, sans-serif";
-  ctx.fillText(`SCORE  ${game.score}`, 52, 112);
-  ctx.fillText(`TIME   ${Math.ceil(game.remainingTime)}s`, 52, 138);
+  ctx.fillText(`SCORE  ${game.score}`, 50, 112);
+  ctx.fillStyle = game.remainingTime <= 15 ? "#ff8b78" : "#f1dfc1";
+  ctx.fillText(`TIME   ${Math.ceil(game.remainingTime)}s`, 50, 138);
   const drumDirLabel = game.drum.direction > 0 ? "CW" : game.drum.direction < 0 ? "CCW" : "IDLE";
   ctx.fillStyle = "#d9b58a";
   ctx.font = "600 14px Arial, sans-serif";
-  ctx.fillText(`DRUM   ${drumDirLabel}  ${Math.abs(game.drum.angularSpeed).toFixed(2)} rad/s`, 52, 164);
+  ctx.fillText(`DRUM   ${drumDirLabel}  ${Math.abs(game.drum.angularSpeed).toFixed(2)} rad/s`, 50, 164);
+
+  // Right node status panel
+  if (game.centrifugeNodes.length > 0) {
+    ctx.fillStyle = "rgba(22, 15, 12, 0.84)";
+    roundedRect(ctx, 1020, 94, 226, 44, 8);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(176, 134, 96, 0.5)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = "#c9a47e";
+    ctx.font = "700 11px Arial, sans-serif";
+    ctx.fillText("NODES", 1034, 120);
+    game.centrifugeNodes.forEach((node, idx) => {
+      const pillX = 1084 + idx * 52;
+      const done = game.collectedOres >= game.targetOres || node.completed;
+      const near = Math.abs(game.playerPosition.x - node.x) <= 120;
+      ctx.fillStyle = done ? "#3b7d4c" : near ? "#c9853b" : "#4a382e";
+      roundedRect(ctx, pillX, 104, 44, 24, 5);
+      ctx.fill();
+      ctx.fillStyle = done ? "#c8f7d4" : near ? "#fff3d6" : "#d7c5b2";
+      ctx.font = "700 11px Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(node.label.replace("NODE ", ""), pillX + 22, 120);
+      ctx.textAlign = "left";
+    });
+  }
+
+  // Active hazard warning badge (thermal cracks)
+  const crackActive = game.thermalCracks.enabled && game.thermalCracks.cracks.some((c) => c.phase === "active");
+  const crackWarn = game.thermalCracks.enabled && game.thermalCracks.cracks.some((c) => c.phase === "warning");
+  if (crackActive || crackWarn) {
+    ctx.fillStyle = crackActive ? "rgba(140, 38, 18, 0.88)" : "rgba(110, 62, 18, 0.86)";
+    roundedRect(ctx, 515, 26, 250, 32, 7);
+    ctx.fill();
+    ctx.strokeStyle = crackActive ? "#ff926b" : "#ffd27a";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = "#fff2e2";
+    ctx.font = "700 13px Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(crackActive ? "HAZARD: ACTIVE THERMAL CRACKS" : "WARNING: FLOOR HEATING", 640, 47);
+    ctx.textAlign = "left";
+  }
 }
 
 function render() {
