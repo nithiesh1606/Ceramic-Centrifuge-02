@@ -178,6 +178,9 @@ const game = {
   shakeTime: 0,
   shakeMag: 0,
   sfxCooldown: 0,
+  defeatReason: "TIME EXPIRED",
+  hazardHits: 0,
+  maxHazardHits: 3,
   tutorial: {
     active: false,
     step: 0,
@@ -319,6 +322,9 @@ function startLevel(levelIndex) {
   game.shakeTime = 0;
   game.shakeMag = 0;
   game.sfxCooldown = 0;
+  game.defeatReason = "TIME EXPIRED";
+  game.hazardHits = 0;
+  game.maxHazardHits = 3;
   game.tutorial = {
     active: levelIndex === 0,
     step: 0,
@@ -367,8 +373,11 @@ function completeVictory() {
   setGameState(GameState.VICTORY);
 }
 
-function completeDefeat() {
-  game.remainingTime = 0;
+function completeDefeat(reason = "TIME EXPIRED") {
+  game.defeatReason = reason;
+  if (reason === "TIME EXPIRED") {
+    game.remainingTime = 0;
+  }
   addShake(5, 0.25);
   playDefeatTone();
   setGameState(GameState.DEFEAT);
@@ -613,11 +622,16 @@ function updateThermalCracks(deltaSeconds) {
         Math.abs(py - crack.y) <= 56
       ) {
         tc.hitCooldown = 1.0;
+        game.hazardHits += 1;
         game.remainingTime = Math.max(0, game.remainingTime - 1);
         const knockDir = px < crack.x + crack.width / 2 ? -1 : 1;
         game.playerPosition.x = clamp(px + knockDir * 36, 54, 1226);
-        spawnFeedback("THERMAL HAZARD! -1s", px, py - 48, "#ff824d");
+        spawnFeedback(`THERMAL HIT ${game.hazardHits}/${game.maxHazardHits}`, px, py - 48, "#ff824d");
         playCollectReject();
+        if (game.hazardHits >= game.maxHazardHits) {
+          completeDefeat("OVERHEATED BY THERMAL CRACKS");
+          return;
+        }
       }
 
       if (crack.timer <= 0) {
@@ -2175,14 +2189,15 @@ function drawStateScreen() {
       "L - Level selection",
     ]);
   } else if (game.state === GameState.VICTORY) {
-    drawPanel("VICTORY", "ALL ORES COLLECTED", [
+    drawPanel("VICTORY", "ALL ORES SEPARATED", [
       `Level: ${LEVELS[game.currentLevel].name}`,
-      `Score: ${game.score}`,
+      `Time Left: ${Math.ceil(game.remainingTime)}s  |  Score: ${game.score}`,
       "R - Restart  |  L - Level selection",
     ]);
   } else if (game.state === GameState.DEFEAT) {
-    drawPanel("DEFEAT", "TIME EXPIRED", [
-      `Collected: ${game.collectedOres} / ${game.targetOres}`,
+    drawPanel("DEFEAT", game.defeatReason || "TIME EXPIRED", [
+      `Separated: ${game.collectedOres} / ${game.targetOres}`,
+      `Score: ${game.score}`,
       "R - Restart  |  L - Level selection",
     ]);
   }
