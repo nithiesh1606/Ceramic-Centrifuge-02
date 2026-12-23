@@ -34,7 +34,9 @@ const LEVELS = Object.freeze([
     centrifugeSpeed: 0.48,
     hazards: { thermalCracks: true, windGusts: true },
     centrifugeNodes: [
-      { id: 0, x: 640, y: 488, radius: 122, label: "MAIN" },
+      { id: 0, x: 340, y: 488, radius: 74, label: "NODE A", activated: false, completed: false },
+      { id: 1, x: 640, y: 488, radius: 86, label: "NODE B", activated: true, completed: false },
+      { id: 2, x: 940, y: 488, radius: 74, label: "NODE C", activated: false, completed: false },
     ],
   },
   {
@@ -1504,34 +1506,40 @@ function drawCentrifuge() {
     ctx.restore();
   }
 
-  // If Level 1 has two connected centrifuge nodes, draw the connecting conduit & dual drums
-  if (game.centrifugeNodes.length === 2) {
-    const [leftNode, rightNode] = game.centrifugeNodes;
-    // Connecting industrial transfer pipe between Node A and Node B
+  // Connected multi-node centrifuge assembly (Level 1: 2 nodes, Level 2: 3 nodes)
+  if (game.centrifugeNodes.length >= 2) {
+    const first = game.centrifugeNodes[0];
+    const last = game.centrifugeNodes[game.centrifugeNodes.length - 1];
+
+    // Connecting industrial transfer pipe across all nodes
     ctx.save();
     ctx.fillStyle = "#2b211c";
-    ctx.fillRect(leftNode.x, leftNode.y - 18, rightNode.x - leftNode.x, 36);
+    ctx.fillRect(first.x, first.y - 16, last.x - first.x, 32);
     ctx.fillStyle = "#8a7562";
-    ctx.fillRect(leftNode.x, leftNode.y - 12, rightNode.x - leftNode.x, 8);
+    ctx.fillRect(first.x, first.y - 10, last.x - first.x, 7);
     ctx.fillStyle = "#4d3d33";
-    ctx.fillRect(leftNode.x, leftNode.y + 4, rightNode.x - leftNode.x, 10);
+    ctx.fillRect(first.x, first.y + 4, last.x - first.x, 8);
     ctx.restore();
 
     for (const node of game.centrifugeNodes) {
+      const playerNear = Math.abs(game.playerPosition.x - node.x) <= 120;
+      const isComplete = game.collectedOres >= game.targetOres || node.completed;
+      const isActive = playerNear || node.activated;
+
       ctx.save();
       ctx.translate(node.x, node.y + 18);
 
       ctx.fillStyle = "#201915";
-      ctx.fillRect(-108, 42, 216, 48);
-      ctx.fillStyle = "#9d8875";
-      ctx.fillRect(-108, 42, 216, 10);
+      ctx.fillRect(-(node.radius + 12), 42, (node.radius + 12) * 2, 44);
+      ctx.fillStyle = isComplete ? "#67ad76" : isActive ? "#d9a75f" : "#9d8875";
+      ctx.fillRect(-(node.radius + 12), 42, (node.radius + 12) * 2, 8);
 
       ctx.fillStyle = "#b5a697";
       ctx.beginPath();
       ctx.arc(0, -18, node.radius, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "#45372f";
-      ctx.lineWidth = 8;
+      ctx.strokeStyle = isComplete ? "#74db92" : isActive ? "#f4da8a" : "#45372f";
+      ctx.lineWidth = isActive || isComplete ? 7 : 6;
       ctx.stroke();
 
       ctx.beginPath();
@@ -1539,14 +1547,14 @@ function drawCentrifuge() {
       ctx.fillStyle = "#4b3a31";
       ctx.fill();
       ctx.strokeStyle = "#d7cbbb";
-      ctx.lineWidth = 5;
+      ctx.lineWidth = 4;
       ctx.stroke();
 
       ctx.save();
       ctx.translate(0, -18);
-      ctx.rotate(game.drum.angle * (node.id === 0 ? 1 : -1));
+      ctx.rotate(game.drum.angle * (node.id % 2 === 0 ? 1 : -1));
       ctx.strokeStyle = "#bcaea1";
-      ctx.lineWidth = 12;
+      ctx.lineWidth = Math.max(8, node.radius * 0.13);
       ctx.lineCap = "round";
       for (let i = 0; i < 4; i += 1) {
         ctx.rotate(Math.PI / 2);
@@ -1559,17 +1567,17 @@ function drawCentrifuge() {
 
       ctx.fillStyle = "#d9d0c2";
       ctx.beginPath();
-      ctx.arc(0, -18, 24, 0, Math.PI * 2);
+      ctx.arc(0, -18, Math.max(18, node.radius * 0.25), 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "#b46c3f";
+      ctx.fillStyle = isComplete ? "#67ad76" : isActive ? "#e69a45" : "#b46c3f";
       ctx.beginPath();
-      ctx.arc(0, -18, 13, 0, Math.PI * 2);
+      ctx.arc(0, -18, Math.max(10, node.radius * 0.14), 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = "#e8d8bf";
+      ctx.fillStyle = isComplete ? "#a8f0bc" : isActive ? "#f7e3a8" : "#e8d8bf";
       ctx.font = "700 10px Arial, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(node.label, 0, 68);
+      ctx.fillText(isComplete ? `${node.label} ✓` : node.label, 0, 68);
       ctx.textAlign = "left";
       ctx.restore();
     }
