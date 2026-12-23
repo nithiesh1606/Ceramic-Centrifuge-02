@@ -327,13 +327,43 @@ function isCircleTouchingRect(x, y, radius, rect) {
   return dx * dx + dy * dy < radius * radius;
 }
 
+const WORLD_COLLIDERS = Object.freeze([
+  { id: "centrifuge-base", x: 408, y: 554, width: 464, height: 66 },
+  { id: "control-panel", x: 816, y: 530, width: 56, height: 58 },
+  { id: "left-platform", x: 54, y: 584, width: 174, height: 36 },
+  { id: "right-platform", x: 1052, y: 584, width: 174, height: 36 },
+]);
+
+const MAX_ORE_SPEED = 420;
+
+function resolveCircleRect(x, y, radius, rect) {
+  const closestX = clamp(x, rect.x, rect.x + rect.width);
+  const closestY = clamp(y, rect.y, rect.y + rect.height);
+  const dx = x - closestX;
+  const dy = y - closestY;
+  const distSq = dx * dx + dy * dy;
+  if (distSq >= radius * radius) {
+    return null;
+  }
+  const dist = Math.sqrt(distSq);
+  if (dist > 0.0001) {
+    const overlap = radius - dist;
+    return { nx: dx / dist, ny: dy / dist, overlap };
+  }
+  // Center is inside rect: push out along shortest axis
+  const leftPen = x - rect.x;
+  const rightPen = rect.x + rect.width - x;
+  const topPen = y - rect.y;
+  const bottomPen = rect.y + rect.height - y;
+  const minPen = Math.min(leftPen, rightPen, topPen, bottomPen);
+  if (minPen === leftPen) return { nx: -1, ny: 0, overlap: radius + leftPen };
+  if (minPen === rightPen) return { nx: 1, ny: 0, overlap: radius + rightPen };
+  if (minPen === topPen) return { nx: 0, ny: -1, overlap: radius + topPen };
+  return { nx: 0, ny: 1, overlap: radius + bottomPen };
+}
+
 function playerHitsEnvironment(x, y) {
-  const obstacles = [
-    { x: 408, y: 554, width: 464, height: 66 },
-    { x: 54, y: 584, width: 174, height: 36 },
-    { x: 1052, y: 584, width: 174, height: 36 },
-  ];
-  return obstacles.some((rect) => isCircleTouchingRect(x, y, 20, rect));
+  return WORLD_COLLIDERS.some((rect) => isCircleTouchingRect(x, y, 20, rect));
 }
 
 function getInteractionTarget() {
@@ -621,12 +651,21 @@ function updateOres(deltaSeconds) {
     // Subtle gravity bias pulls heavyweight materials toward the floor
     ore.vy += ore.density * 28 * deltaSeconds;
 
+    // Clamp velocity for physics stability during high-speed drum rotation
+    const speed = Math.hypot(ore.vx, ore.vy);
+    if (speed > MAX_ORE_SPEED) {
+      const scale = MAX_ORE_SPEED / speed;
+      ore.vx *= scale;
+      ore.vy *= scale;
+    }
+
     ore.x += ore.vx * deltaSeconds;
     ore.y += ore.vy * deltaSeconds;
     ore.angle += ore.angularVelocity * deltaSeconds;
 
-    const minX = 76 + ore.radius;
-    const maxX = 1204 - ore.radius;
+    // Chamber walls & floor/ceiling solid boundaries
+    const minX = 54 + ore.radius;
+    const maxX = 1226 - ore.radius;
     if (ore.x < minX) {
       ore.x = minX;
       ore.vx = Math.abs(ore.vx) * ore.restitution;
@@ -643,6 +682,49 @@ function updateOres(deltaSeconds) {
     } else if (ore.y > maxY) {
       ore.y = maxY;
       ore.vy = -Math.abs(ore.vy) * ore.restitution;
+    }
+
+    // Solid environmental colliders (centrifuge base, control panel, platforms)
+    const oreCenterY = ore.y - 30;
+    for (const rect of WORLD_COLLIDERS) {
+      // Allow heavy ores to rest on top of the left/right collector ring platforms
+      if (rect.id === "left-platform" || rect.id === "right-platform") {
+        continue;
+      }
+      const hit = resolveCircleRect(ore.x, oreCenterY, ore.radius, rect);
+      if (hit) {
+        ore.x += hit.nx * hit.overlap;
+        ore.y += hit.ny * hit.overlap * 0.45;
+        const vn = ore.vx * hit.nx + ore.vy * hit.ny;
+        if (vn < 0) {
+          ore.vx -= (1 + ore.restitution) * vn * hit.nx;
+          ore.vy -= (1 + ore.restitution) * vn * hit.ny;
+        }
+      }
+    }
+
+    // Keep tokens outside the solid central drum hub axle (radius 44)
+    const hubDx = ore.x - game.drum.centerX;
+    const hubDy = (ore.y - 30) - game.drum.centerY;
+    const hubDist = Math.hypot(hubDx, hubDy);
+    const hubMin = 44 + ore.radius;
+    if (hubDist > 0.001 && hubDist < hubMin) {
+      const hnx = hubDx / hubDist;
+      const hny = hubDy / hubDist;
+      ore.x += hnx * (hubMin - hubDist);
+      ore.y += hny * (hubMin - hubDist) * 0.45;
+    }
+
+    // Player-to-ore tactile push collision
+    const pDx = ore.x - game.playerPosition.x;
+    const pDy = (ore.y - 30) - (game.playerPosition.y - game.player.jumpOffset);
+    const pDist = Math.hypot(pDx, pDy);
+    const pMin = 22 + ore.radius;
+    if (pDist > 0.001 && pDist < pMin) {
+      const pnx = pDx / pDist;
+      const pOverlap = pMin - pDist;
+      ore.x += pnx * pOverlap * 0.7;
+      ore.vx += pnx * (95 / Math.max(0.45, ore.mass));
     }
 
     // Collector ring detection & registration
